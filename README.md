@@ -1,0 +1,122 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="88" alt="" />
+
+# LONGSHOT
+
+**The rarer your answer, the brighter you shine.**
+
+A free, open-source daily word game. Seven prompts, one answer each, with points based on how *uncommon* your answer is.
+Same puzzle for everyone each day, plus real-time multiplayer.
+
+</div>
+
+---
+
+## ✦ How to play
+
+Every **Daily Sky** has 7 prompts like *“Name a fruit”* or *“Name a word that starts with QU”*. You get 25 seconds per prompt. Type anything that fits, and the rarer it is, the more it scores:
+
+| Rarity | Points | Example for “Name a fruit” |
+|---|---|---|
+| ⚪ **Spark** | 10 | Apple, Banana |
+| 🟢 **Glow** | 30 | Pomegranate, Apricot |
+| 🟡 **Flare** | 60 | Lychee, Persimmon |
+| 🟣 **Nova** | 85 | Durian, Mangosteen |
+| 🌟 **Supernova** | 100 | Cupuaçu, Jabuticaba |
+
+Typos are auto-corrected. If an answer isn't on the list you can keep trying until time runs out. After each prompt you see what most people say and the deep cuts you missed. At the end you get a **constellation** of your run to share.
+
+## ✦ Features
+
+- **🌍 Daily Sky:** a new set of 7 prompts every day at midnight UTC, identical for every player. It's generated deterministically from the date, so no server is needed, and it avoids repeating recent prompts.
+- **🎉 Star Party (multiplayer):** host a room, share a 4-letter code or invite link, and play live. Everyone answers at once. **If two players give the same answer, both get half points.** It has a lobby with host settings (rounds, timer, prompt mix), live lock-in indicators, round reveals, a standings table, a final podium, emoji reactions and play-again.
+- **📚 Answer bank:** 101 hand-curated categories with **26,000+ answers ranked into five rarity tiers**, plus a **110,000+ word English dictionary** behind 200+ wordplay prompts (prefixes, suffixes, letter patterns, palindromes and more).
+- **✎ Autocorrect:** typo-tolerant matching (Damerau–Levenshtein with length-scaled budgets), plurals, accents, punctuation, articles, aliases (“USA” → United States), abbreviations (“St.” → Saint) and surname matching for people (“Einstein”).
+- **📅 Archive:** replay every past Daily Sky.
+- **🎯 Practice:** random sets, trivia-only, wordplay-only, topic drills, or any single prompt from the Library.
+- **📊 Stats:** streaks, best score, rarity distribution and a trophy case of your rarest finds.
+- **🔗 Sharing:** a spoiler-free emoji grid that copies to the clipboard or uses the native share sheet.
+- **✨ Polish:** animated starfield, particle bursts, procedural sound effects (no audio files), keyboard-first controls, mobile-first layout, screen-reader announcements, reduced-motion mode, offline support (PWA), and resume-on-reload that keeps your timer honest.
+
+## ✦ Run it locally
+
+It's a static site with no build step and no framework. You only need a local web server, because ES modules don't load from `file://`.
+
+```bash
+npm install
+```
+
+```bash
+npm start
+```
+
+Then open http://localhost:8080.
+
+To test multiplayer without a network, open two tabs at `http://localhost:8080/?net=local#/party`. One hosts, the other joins with the code.
+
+## ✦ Deploy to GitHub Pages
+
+1. Push this repo to GitHub on the `main` branch.
+2. Go to **Settings → Pages → Build and deployment** and set **Source: GitHub Actions**.
+3. The included workflow (`.github/workflows/pages.yml`) rebuilds the data, runs the tests and publishes the site.
+
+Any other static host (Netlify, Vercel, Cloudflare Pages, itch.io) also works: upload the repo as-is.
+
+## ✦ Adding or editing answers
+
+The answer bank is plain text in [`bank/`](bank). Each category looks like this:
+
+```text
+@fruit | Name a fruit | food
+1 apple, banana, orange, strawberry
+2 pear, peach, kiwi/kiwifruit
+3 lychee/litchi, persimmon
+4 durian, mangosteen
+5 cupuacu, jabuticaba
+```
+
+- `@id | prompt | group`, where the group is one of `food`, `animals`, `geo`, `science`, `culture`, `everyday`.
+- Lines start with a rarity tier from `1` (everyone says it) to `5` (one in a million).
+- `/` separates accepted spellings. The first one is what's displayed.
+- Matching ignores case, accents, punctuation, a leading “the”, and plurals.
+
+Rebuild and test after editing:
+
+```bash
+npm run build:data
+```
+
+```bash
+npm test
+```
+
+Changing categories changes future Daily Skies, but each day stays the same for everyone on the same build.
+
+## ✦ How it works
+
+```
+index.html            app shell
+css/style.css         all styling (design tokens at the top)
+js/app.js             routing, home, practice, archive, library, modals
+js/play.js            single-player runs + summary / sharing
+js/round.js           prompt input, timer, rarity reveal, constellation
+js/party.js           Star Party host logic + multiplayer UI
+js/net.js             PeerJS (WebRTC) transport + local test transport
+js/engine.js          matching, autocorrect, scoring
+js/normalize.js       text normalization + edit distance (shared with Node)
+js/daily.js           deterministic daily schedule
+js/fx.js, audio.js    starfield, particles, synthesized sound
+scripts/build-data.mjs  bank/*.txt + SCOWL word list → data/*.json
+```
+
+**Multiplayer** is peer-to-peer. The host's browser is the authoritative game server (it validates answers, runs the timer and keeps score). Guests connect directly over WebRTC via [PeerJS](https://peerjs.com), whose free public broker is only used for the initial handshake. You don't need to run any backend.
+
+**Daily puzzles** are a pure function of the UTC date: each prompt is ranked by a hash of `date + promptId`, with constraints for variety (at most two prompts from one topic, exactly one wordplay prompt, none from the previous 10 days).
+
+## ✦ Credits & licenses
+
+- Code: [MIT](LICENSE).
+- Dictionary: derived from [SCOWL](http://wordlist.aspell.net/) via [`wordlist-english`](https://www.npmjs.com/package/wordlist-english) (see [`data/WORDLIST-LICENSE.txt`](data/WORDLIST-LICENSE.txt)).
+- Multiplayer: [PeerJS](https://github.com/peers/peerjs) (MIT), vendored in `vendor/`.
+- Fonts: Inter and Space Grotesk (SIL Open Font License) via Google Fonts.

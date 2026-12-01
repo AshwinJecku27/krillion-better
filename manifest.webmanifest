@@ -1,0 +1,11 @@
+{
+  "name": "Longshot — the rarer, the brighter",
+  "short_name": "Longshot",
+  "description": "A daily word game where the rarer your answer, the more points you score.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#050816",
+  "theme_color": "#050816",
+  "icons": [{ "src": "assets/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

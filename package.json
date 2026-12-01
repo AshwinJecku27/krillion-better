@@ -1,0 +1,16 @@
+{
+  "name": "longshot",
+  "version": "1.0.0",
+  "description": "Longshot — the daily word game where the rarer your answer, the brighter you shine. Daily puzzle, peer-to-peer party mode, 100k-word dictionary.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "build:data": "node scripts/build-data.mjs",
+    "start": "npx --yes http-server -c-1 -p 8080 .",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "wordlist-english": "^1.2.1"
+  }
+}

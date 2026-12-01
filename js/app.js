@@ -1,0 +1,337 @@
+// Longshot — app shell, routing and the non-game screens.
+import { h, mount, modal, closeModal, toast, fmtClock, fmtDate, GROUP_ICONS, GROUP_NAMES } from './ui.js';
+import { Bank, TIERS, shuffle } from './engine.js';
+import { dailyPrompts, todayKey, puzzleNumber, msUntilNext, addDays, firstKey, PROMPTS_PER_DAY } from './daily.js';
+import { store, save, resetAll, computeStats } from './store.js';
+import { playRun, DAILY_SECONDS } from './play.js';
+import { partyHome, leaveParty } from './party.js';
+import { startSky, setReducedMotion } from './fx.js';
+import { sfx, setSound, soundOn } from './audio.js';
+
+const app = {
+  bank: null,
+  dictPromise: null,
+  ensureDict() {
+    if (this.bank.hasDictionary) return Promise.resolve();
+    this.dictPromise ||= fetch('data/words.json').then((r) => {
+      if (!r.ok) throw new Error('Could not load the dictionary');
+      return r.json();
+    }).then((j) => this.bank.setDictionary(j)).catch((e) => { this.dictPromise = null; throw e; });
+    return this.dictPromise;
+  },
+  go(route) {
+    const target = `#/${route === 'home' ? '' : route}`;
+    if (location.hash === target) route_();
+    else location.hash = target;
+  },
+  openStats: () => openStats(),
+};
+
+// ------------------------------------------------------------- routing ---
+async function route_() {
+  closeModal();
+  const parts = location.hash.replace(/^#\/?/, '').split('/');
+  const [name, arg] = parts;
+  if (name !== 'party') leaveParty();
+  try {
+    switch (name) {
+      case 'daily': return await startDaily(todayKey());
+      case 'archive': return arg ? await startDaily(arg, true) : archiveScreen();
+      case 'practice': return arg ? await startPractice(arg.split(',')) : practiceScreen();
+      case 'library': return libraryScreen();
+      case 'party': return partyHome(app, arg || '');
+      default: return homeScreen();
+    }
+  } catch (e) {
+    console.error(e);
+    mount(h('div.screen', h('section.card.center',
+      h('h2', 'Lost in space 🛰️'), h('p.muted', e.message || 'Something went wrong.'),
+      h('button.btn.primary', { onclick: () => app.go('home') }, 'Home'))));
+  }
+}
+
+function loading(msg = 'Charting the stars…') {
+  mount(h('div.loader', h('div.spin'), h('div', msg)));
+}
+
+// ----------------------------------------------------------------- home ---
+function homeScreen() {
+  const key = todayKey();
+  const num = puzzleNumber(key);
+  const rec = store.daily[key];
+  const status = !rec ? 'new' : rec.done ? 'done' : 'progress';
+  const countdown = h('span.countdown', fmtClock(msUntilNext()));
+  const t = setInterval(() => {
+    if (!document.body.contains(countdown)) return clearInterval(t);
+    countdown.textContent = fmtClock(msUntilNext());
+    if (msUntilNext() < 1000) setTimeout(homeScreen, 1500);
+  }, 1000);
+  const stats = computeStats(key, addDays);
+  const dots = Array.from({ length: PROMPTS_PER_DAY }, (_, i) => {
+    const r = rec?.results?.[i];
+    const tier = r ? TIERS[r.tier - 1] : null;
+    return h('span', { style: tier ? { background: tier.color, boxShadow: `0 0 10px ${tier.color}` } : r ? { background: '#2a2f4a' } : null });
+  });
+  const bs = app.bank.raw.stats;
+
+  mount(h('div.screen',
+    h('div.hero',
+      h('img.hero-logo', { src: 'assets/logo.svg', alt: '' }),
+      h('h1', h('span.grad-text', 'LONGSHOT')),
+      h('p', 'Seven prompts. One answer each. The rarer your answer, the brighter you shine.')),
+    h('section.card.daily-card',
+      h('div.daily-top',
+        h('div', h('div.eyebrow', fmtDate(key, { weekday: 'long', month: 'long', day: 'numeric' })), h('h2.daily-title', `Daily Sky #${num}`)),
+        stats.streak ? h('span.chip', { title: 'Current streak' }, `🔥 ${stats.streak}`) : null),
+      h('div.daily-meta',
+        h('span.chip', `✦ ${PROMPTS_PER_DAY} prompts`), h('span.chip', `⏱ ${DAILY_SECONDS}s each`), h('span.chip', '🌍 Same sky for everyone')),
+      status !== 'new' ? h('div.daily-dots', dots) : null,
+      status === 'done'
+        ? h('div', h('div.row', { style: { justifyContent: 'space-between', marginBottom: '14px' } },
+            h('div', h('div.muted', { style: { fontSize: '.85rem' } }, 'You scored'), h('div', { style: { fontFamily: 'var(--display)', fontSize: '2rem', fontWeight: 700 } }, rec.score, h('span.muted', { style: { fontSize: '1rem' } }, ` / ${PROMPTS_PER_DAY * 100}`))),
+            h('div', { style: { textAlign: 'right' } }, h('div.muted', { style: { fontSize: '.85rem' } }, 'Next sky in'), h('div', { style: { fontFamily: 'var(--display)', fontSize: '1.3rem', fontWeight: 700 } }, countdown))),
+          h('button.btn.primary.block', { onclick: () => app.go('daily') }, 'See my constellation ✦'))
+        : h('button.btn.primary.block', { onclick: () => app.go('daily') }, status === 'progress' ? 'Continue today’s sky ✦' : 'Play today’s sky ✦')),
+    h('div.mode-grid',
+      h('button.mode.party', { onclick: () => app.go('party') },
+        h('span.ico', '🎉'),
+        h('div', h('b', 'Star Party'), h('small', 'Live multiplayer with friends — share a code and play together.')),
+        h('span.go', '→')),
+      h('button.mode', { onclick: () => app.go('practice') }, h('span.ico', '🎯'), h('div', h('b', 'Practice'), h('small', 'Unlimited random prompts or pick a category.'))),
+      h('button.mode', { onclick: () => app.go('archive') }, h('span.ico', '📅'), h('div', h('b', 'Archive'), h('small', 'Replay every past Daily Sky.'))),
+      h('button.mode', { onclick: () => app.go('library') }, h('span.ico', '📚'), h('div', h('b', 'Library'), h('small', `Browse all ${bs.categories + bs.wordPrompts} prompts.`))),
+      h('button.mode', { onclick: () => openStats() }, h('span.ico', '📊'), h('div', h('b', 'Stats'), h('small', stats.played ? `${stats.played} played · best ${stats.best}` : 'Your streaks and rarest finds.')))),
+    h('div.bank-stats',
+      h('span', h('b', bs.answers.toLocaleString()), ' curated answers'),
+      h('span', h('b', bs.words.toLocaleString()), ' dictionary words'),
+      h('span', h('b', (bs.categories + bs.wordPrompts).toLocaleString()), ' prompts')),
+    footer()));
+}
+
+const footer = () => h('footer.site',
+  'Longshot is free & open source. ',
+  h('a', { href: 'https://github.com/AshwinJecku27/krillion-better', target: '_blank', rel: 'noopener' }, 'View on GitHub'),
+  h('br'), 'Daily Sky resets at midnight UTC.');
+
+// ----------------------------------------------------------- daily/archive -
+async function startDaily(key, isArchive = false) {
+  const today = todayKey();
+  if (key > today || key < firstKey()) throw new Error('That sky has not formed yet.');
+  if (isArchive && key === today) return app.go('daily');
+  if (!app.bank.hasDictionary) { loading('Loading the dictionary…'); await app.ensureDict(); }
+  if (!isArchive && !store.seenHelp) {
+    store.seenHelp = true;
+    openHelp(() => startDaily(key, isArchive));
+    return;
+  }
+  playRun(app, { mode: isArchive ? 'archive' : 'daily', key, prompts: dailyPrompts(app.bank, key), title: `#${puzzleNumber(key)}` });
+}
+
+function archiveScreen() {
+  const today = todayKey();
+  const items = [];
+  for (let k = addDays(today, -1); k >= firstKey(); k = addDays(k, -1)) items.push(k);
+  let shown = 30;
+  const list = h('div.list');
+  const more = h('button.btn.block', { onclick: () => { shown += 30; draw(); } }, 'Show older skies');
+  const draw = () => {
+    list.replaceChildren(...items.slice(0, shown).map((k) => {
+      const d = store.daily[k]?.done ? store.daily[k] : store.archive[k];
+      const done = d?.done;
+      return h('button.list-item', { onclick: () => app.go(`archive/${k}`) },
+        h('span', { style: { fontSize: '1.4rem' } }, done ? '🌟' : d ? '🌗' : '🌑'),
+        h('div.grow', h('div.title', `Daily Sky #${puzzleNumber(k)}`), h('div.sub', fmtDate(k, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }))),
+        done ? h('span.chip', `${d.score} pts`) : d ? h('span.chip', 'in progress') : h('span.faint', 'Play →'));
+    }));
+    more.style.display = shown >= items.length ? 'none' : '';
+  };
+  draw();
+  mount(h('div.screen',
+    h('button.btn.ghost.small.back', { onclick: () => app.go('home') }, '← Home'),
+    h('div.section-title', h('h2', '📅 Archive'), h('span.faint', `${items.length} past skies`)),
+    h('p.muted', { style: { margin: '0 4px 16px' } }, 'Replay any previous Daily Sky. Archive runs don’t affect your streak.'),
+    items.length ? list : h('div.card.center.muted', 'No past skies yet — come back tomorrow!'),
+    h('div.spacer'), more));
+}
+
+// ------------------------------------------------------------- practice ---
+async function startPractice(ids) {
+  const valid = ids.filter((id) => app.bank.prompt(id));
+  if (!valid.length) throw new Error('Unknown prompt.');
+  if (valid.some((id) => app.bank.prompt(id).type === 'word') && !app.bank.hasDictionary) { loading('Loading the dictionary…'); await app.ensureDict(); }
+  playRun(app, { mode: 'practice', prompts: valid, title: 'Practice' });
+}
+
+function randomSet(n = PROMPTS_PER_DAY, mix = 'mixed') {
+  const cats = shuffle(app.bank.categoryIds);
+  const words = shuffle(app.bank.wordPromptIds);
+  if (mix === 'categories') return cats.slice(0, n);
+  if (mix === 'words') return words.slice(0, n);
+  const out = cats.slice(0, n - 1);
+  out.splice(Math.floor(Math.random() * n), 0, words[0]);
+  return out;
+}
+
+function practiceScreen() {
+  const go = (ids) => { location.hash = `#/practice/${ids.join(',')}`; };
+  const groups = [...new Set(app.bank.categories.map((c) => c.group))];
+  mount(h('div.screen',
+    h('button.btn.ghost.small.back', { onclick: () => app.go('home') }, '← Home'),
+    h('div.section-title', h('h2', '🎯 Practice')),
+    h('section.card',
+      h('p.muted', { style: { marginTop: 0 } }, 'Warm up with no pressure on your streak. Turn on the relaxed timer in settings for 45 seconds per prompt.'),
+      h('div', { style: { display: 'grid', gap: '10px' } },
+        h('button.btn.primary.block', { onclick: () => go(randomSet()) }, '✦ Random sky (7 prompts)'),
+        h('div.row',
+          h('button.btn', { onclick: () => go(randomSet(5, 'categories')) }, '🧠 Trivia ×5'),
+          h('button.btn', { onclick: () => go(randomSet(5, 'words')) }, '🔤 Wordplay ×5')))),
+    h('div.section-title', h('h3', 'Drill a topic')),
+    h('div.list', groups.map((g) => {
+      const ids = app.bank.categories.filter((c) => c.group === g).map((c) => c.id);
+      return h('button.list-item', { onclick: () => go(shuffle(ids).slice(0, 5)) },
+        h('span', { style: { fontSize: '1.5rem' } }, GROUP_ICONS[g]),
+        h('div.grow', h('div.title', GROUP_NAMES[g]), h('div.sub', `${ids.length} categories · 5 random prompts`)),
+        h('span.faint', '→'));
+    }),
+    h('button.list-item', { onclick: () => go(shuffle(app.bank.wordPromptIds).slice(0, 5)) },
+      h('span', { style: { fontSize: '1.5rem' } }, GROUP_ICONS.words),
+      h('div.grow', h('div.title', GROUP_NAMES.words), h('div.sub', `${app.bank.wordPromptIds.length} word puzzles · 5 random prompts`)),
+      h('span.faint', '→'))),
+    h('p.center.faint', { style: { marginTop: '18px' } }, 'Want one specific prompt? Find it in the ', h('a', { href: '#/library' }, 'Library'), '.')));
+}
+
+// -------------------------------------------------------------- library ---
+function libraryScreen() {
+  const items = [
+    ...app.bank.categories.map((c) => ({ id: c.id, prompt: c.prompt, group: c.group, counts: c.tiers.map((t) => t.length) })),
+    ...app.bank.wordPrompts.map((w) => ({ id: w.id, prompt: w.prompt, group: 'words', counts: null, total: w.count })),
+  ];
+  let filter = 'all';
+  const search = h('input.field', { placeholder: 'Search prompts…', 'aria-label': 'Search prompts', oninput: () => draw() });
+  const list = h('div.list');
+  const tabs = h('div.tabs', ['all', 'food', 'animals', 'geo', 'science', 'culture', 'everyday', 'words'].map((g) =>
+    h('button.tab', { class: g === filter ? 'on' : '', onclick: (e) => { filter = g; tabs.querySelectorAll('.tab').forEach((t) => t.classList.remove('on')); e.currentTarget.classList.add('on'); draw(); } },
+      g === 'all' ? 'All' : `${GROUP_ICONS[g]} ${GROUP_NAMES[g].split(' ')[0]}`)));
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = items.filter((it) => (filter === 'all' || it.group === filter) && (!q || it.prompt.toLowerCase().includes(q)));
+    list.replaceChildren(...shown.slice(0, 250).map((it) => {
+      const total = it.counts ? it.counts.reduce((a, b) => a + b, 0) : it.total;
+      return h('button.list-item', { onclick: () => { location.hash = `#/practice/${it.id}`; } },
+        h('span', { style: { fontSize: '1.3rem' } }, GROUP_ICONS[it.group]),
+        h('div.grow',
+          h('div.title', it.prompt),
+          h('div.sub', `${total.toLocaleString()} accepted answers`),
+          it.counts ? h('div.tierbar', it.counts.map((n) => h('span', { style: { width: `${(n / total) * 100}%` } }))) : null),
+        h('span.faint', 'Play →'));
+    }), shown.length > 250 ? h('div.center.faint', `…and ${shown.length - 250} more — try searching`) : '');
+    if (!shown.length) list.replaceChildren(h('div.card.center.muted', 'No prompts match.'));
+  };
+  draw();
+  mount(h('div.screen',
+    h('button.btn.ghost.small.back', { onclick: () => app.go('home') }, '← Home'),
+    h('div.section-title', h('h2', '📚 Library'), h('span.faint', `${items.length} prompts`)),
+    search, h('div.spacer'), tabs, list));
+}
+
+// --------------------------------------------------------------- modals ---
+function openHelp(after) {
+  modal('How to play', h('div',
+    h('p', 'Each Daily Sky has ', h('b', '7 prompts'), ' like “Name a fruit” or “A word that starts with QU”. You get ', h('b', `${DAILY_SECONDS} seconds`), ' and one accepted answer per prompt.'),
+    h('p', 'Every answer has a rarity. ', h('b', 'The less obvious your answer, the more points it’s worth'), ' — banana is fine, but durian is better.'),
+    h('div.tier-table', TIERS.map((t) => h('div.tier-row',
+      h('span.dot', { style: { background: t.color, boxShadow: `0 0 10px ${t.color}` } }),
+      h('div', h('b', t.name), h('div.muted', { style: { fontSize: '.85rem' } }, t.blurb)),
+      h('b', { style: { color: t.color } }, `+${t.points}`)))),
+    h('p', '✎ Typos are auto-corrected. Not on our list? You can keep trying until the timer runs out.'),
+    h('p', '🌍 Everyone gets the same sky each day (resets at midnight UTC). Share your constellation, keep your streak, and throw a ', h('b', 'Star Party'), ' to play live with friends.'),
+    h('button.btn.primary.block', { onclick: () => closeModal() }, after ? 'Let’s go ✦' : 'Got it')),
+  { onClose: after });
+}
+
+function openStats() {
+  const s = computeStats(todayKey(), addDays);
+  const maxT = Math.max(1, ...s.tiers.slice(1), s.tiers[0]);
+  modal('Your stats', h('div',
+    h('div.stat-grid',
+      h('div', h('b', s.played), h('span', 'Played')),
+      h('div', h('b', s.streak), h('span', 'Streak')),
+      h('div', h('b', s.maxStreak), h('span', 'Best streak')),
+      h('div', h('b', s.best), h('span', 'Best score'))),
+    h('div.spacer'),
+    h('h3', { style: { fontSize: '1rem' } }, `Answer rarity · avg score ${s.avg}`),
+    h('div.dist', [...TIERS].reverse().map((t) => h('div.dist-row',
+      h('span', { style: { color: t.color, fontWeight: 650 } }, t.name),
+      h('div', h('div.dist-bar', { style: { width: `${(s.tiers[t.id] / maxT) * 100}%`, background: t.color } })),
+      h('span.muted', s.tiers[t.id]))),
+    h('div.dist-row', h('span.faint', 'Missed'), h('div', h('div.dist-bar', { style: { width: `${(s.tiers[0] / maxT) * 100}%`, background: '#2a2f4a' } })), h('span.muted', s.tiers[0]))),
+    h('div.spacer'),
+    h('h3', { style: { fontSize: '1rem', marginBottom: '10px' } }, '💎 Rarest finds'),
+    store.finds.length
+      ? h('div.pills', store.finds.slice(0, 16).map((f) => h('span.pill', { class: `t${f.tier}`, title: f.prompt }, f.answer)))
+      : h('p', { style: { margin: 0 } }, 'Score a Nova or Supernova in a Daily Sky to fill your trophy case.')));
+}
+
+function toggleRow(label, sub, value, onChange) {
+  const btn = h('button.toggle', { role: 'switch', 'aria-checked': String(value), 'aria-label': label,
+    onclick: () => { const v = btn.getAttribute('aria-checked') !== 'true'; btn.setAttribute('aria-checked', String(v)); onChange(v); sfx.click(); } });
+  return h('div.setting', h('div', h('div', { style: { fontWeight: 600 } }, label), sub ? h('div.muted', { style: { fontSize: '.82rem' } }, sub) : null), btn);
+}
+
+function openSettings() {
+  const st = store.settings;
+  const set = (k, v) => { store.settings = { ...store.settings, [k]: v }; apply(); };
+  modal('Settings', h('div',
+    toggleRow('Sound effects', 'Chimes, ticks and fanfares', st.sound, (v) => set('sound', v)),
+    toggleRow('Reduce motion', 'Calmer animations, no particles', st.reduceMotion, (v) => set('reduceMotion', v)),
+    toggleRow('Relaxed timer', '45 seconds per prompt in practice & archive', st.relaxed, (v) => set('relaxed', v)),
+    h('div.spacer'),
+    h('button.btn.danger.block', { onclick: () => {
+      if (confirm('Erase all stats, streaks and history on this device?')) { resetAll(); apply(); closeModal(); toast('All data erased'); app.go('home'); }
+    } }, 'Reset all data')));
+}
+
+const SPEAKER_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>';
+const SPEAKER_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/></svg>';
+function apply() {
+  const st = store.settings;
+  setSound(st.sound);
+  setReducedMotion(st.reduceMotion);
+  document.getElementById('soundBtn').innerHTML = st.sound ? SPEAKER_ON : SPEAKER_OFF;
+}
+
+// ----------------------------------------------------------------- boot ---
+async function boot() {
+  apply();
+  startSky();
+  document.getElementById('brand').addEventListener('click', () => app.go('home'));
+  document.querySelector('.top-actions').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-action]')?.dataset.action;
+    if (a === 'help') openHelp();
+    if (a === 'stats') openStats();
+    if (a === 'settings') openSettings();
+    if (a === 'sound') { store.settings = { ...store.settings, sound: !soundOn() }; apply(); sfx.click(); toast(soundOn() ? '🔊 Sound on' : '🔇 Sound off', 1200); }
+  });
+  // Legacy invite links: #party=CODE
+  const legacy = location.hash.match(/^#party=([A-Za-z]{4})/);
+  if (legacy) history.replaceState(null, '', `#/party/${legacy[1].toUpperCase()}`);
+
+  const res = await fetch('data/bank.json');
+  if (!res.ok) throw new Error('Could not load the answer bank');
+  app.bank = new Bank(await res.json());
+  addEventListener('hashchange', route_);
+  await route_();
+  // Warm the dictionary in the background so the daily starts instantly.
+  setTimeout(() => app.ensureDict().catch(() => {}), 600);
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+boot().catch((e) => {
+  console.error(e);
+  mount(h('div.screen', h('section.card.center', h('h2', 'Could not start Longshot'), h('p.muted', e.message),
+    h('p.faint', 'If you opened index.html directly, run a local server instead (see README).'))));
+});
+
+// Handy for debugging from the console.
+window.longshot = app;
+export default app;
