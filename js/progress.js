@@ -3,6 +3,8 @@ import { h, toast, modal, closeModal } from './ui.js';
 import { store, save } from './store.js';
 import { sfx } from './audio.js';
 import { confetti } from './fx.js';
+import { todayKey } from './daily.js';
+import { hash32 } from './engine.js';
 
 // ------------------------------------------------------------- levels ----
 /** Total XP needed to reach `level` (level 1 = 0 XP). Gentle quadratic curve. */
@@ -86,12 +88,18 @@ export function addXP(amount, quiet = false) {
   const after = levelInfo().level;
   if (!quiet) queue.push(() => toast(`✦ +${amount} XP`, 1600));
   if (after > before) {
-    const unlocks = AVATARS.filter(([, l]) => l > before && l <= after).map(([a]) => a);
-    queue.push(() => levelUp(after, unlocks));
+    lvlTarget = Math.max(lvlTarget, after);
+    lvlUnlocks.push(...AVATARS.filter(([, l]) => l > before && l <= after).map(([a]) => a));
+    if (!lvlQueued) {
+      lvlQueued = true;
+      queue.push(() => { lvlQueued = false; levelUp(lvlTarget, lvlUnlocks.splice(0)); });
+    }
   }
   flush();
 }
 
+let lvlTarget = 0, lvlQueued = false;
+const lvlUnlocks = [];
 // Celebrations are queued so they don't trample each other or the reveal.
 const queue = [];
 let flushing = false;
@@ -121,6 +129,7 @@ function levelUp(level, unlocks) {
 
 /** Feed game events in; this handles counters, XP and achievements. */
 export function track(event, data = {}) {
+  missionEvent(event, data);
   const c = counters();
   const hour = new Date().getHours();
   if (hour < 4) unlock('night_owl');
@@ -189,7 +198,8 @@ export function openProfile(onChange) {
   const li = levelInfo();
   const unlocked = new Set(unlockedAvatars());
   const all = [...AVATARS, ...Object.entries(ACH_AVATARS).map(([id, a]) => [a, id])];
-  const name = h('input.field', { value: store.profile.name || '', maxlength: 16, placeholder: 'Your name', 'aria-label': 'Your name' });
+  const locked = document.body.dataset.account === 'in'; // account usernames are permanent
+  const name = h('input.field', { value: store.profile.name || '', maxlength: 16, placeholder: 'Your name', 'aria-label': 'Your name', readOnly: locked, title: locked ? 'Your account username' : '' });
   name.addEventListener('change', () => { store.profile = { ...store.profile, name: name.value.trim().slice(0, 16) }; save(); onChange?.(); });
   const got = ACHIEVEMENTS.filter((a) => store.ach?.[a.id]).length;
   modal('Your profile', h('div.profile',
@@ -221,4 +231,87 @@ export function openProfile(onChange) {
     h('div.ach-grid', ACHIEVEMENTS.map((a) => h('div.ach', { class: store.ach?.[a.id] ? 'got' : '' },
       h('span.ach-ico', a.icon), h('div', h('b', a.name), h('small', a.desc)), h('span.ach-xp', `+${a.xp}`)))),
     h('button.btn.block', { style: { marginTop: '16px' }, onclick: closeModal }, 'Done')));
+}
+
+// ------------------------------------------------------------ missions ----
+// Three fresh missions every day (the same three for everyone), each worth XP,
+// plus a bonus for clearing all three.
+export const MISSIONS = [
+  { id: 'daily_done', icon: '🌌', text: 'Finish today’s Daily Sky', goal: 1, xp: 80, on: (e) => e === 'daily' },
+  { id: 'daily_300', icon: '🎯', text: 'Score 300+ on the Daily Sky', goal: 1, xp: 120, on: (e, d) => e === 'daily' && d.score >= 300 },
+  { id: 'find_nova', icon: '💜', text: 'Find a Nova or Supernova answer', goal: 1, xp: 90, on: (e, d) => e === 'answer' && d.tier >= 4 },
+  { id: 'find_flare3', icon: '🔥', text: 'Find 3 Flare-or-rarer answers', goal: 3, xp: 90, on: (e, d) => e === 'answer' && d.tier >= 3 },
+  { id: 'answers_20', icon: '✦', text: 'Land 20 answers in any mode', goal: 20, xp: 70, on: (e) => e === 'answer' },
+  { id: 'blitz_play', icon: '⚡', text: 'Play a round of Blitz', goal: 1, xp: 60, on: (e) => e === 'blitz' },
+  { id: 'blitz_250', icon: '🚀', text: 'Score 250+ in one Blitz', goal: 1, xp: 120, on: (e, d) => e === 'blitz' && d.score >= 250 },
+  { id: 'combo_4', icon: '🔗', text: 'Hit a ×2.5 combo in Blitz', goal: 1, xp: 100, on: (e, d) => e === 'blitz' && d.maxCombo >= 4 },
+  { id: 'party_play', icon: '🎉', text: 'Finish a Star Party game', goal: 1, xp: 90, on: (e) => e === 'party' },
+  { id: 'party_win', icon: '👑', text: 'Win a Star Party', goal: 1, xp: 150, on: (e, d) => e === 'party' && d.won },
+  { id: 'practice_play', icon: '🧭', text: 'Finish a Practice run', goal: 1, xp: 50, on: (e) => e === 'practice' },
+  { id: 'typo', icon: '✎', text: 'Accept 2 autocorrect suggestions', goal: 2, xp: 50, on: (e, d) => e === 'answer' && d.corrected },
+];
+export const MISSION_BONUS = 150;
+
+export function todaysMissions(key = todayKey()) {
+  const pool = [...MISSIONS];
+  const out = [];
+  let seed = hash32(`missions|${key}`);
+  while (out.length < 3) {
+    const i = seed % pool.length;
+    const m = pool.splice(i, 1)[0];
+    // Never two missions that need the same mode-specific condition.
+    if (!out.some((x) => x.id.split('_')[0] === m.id.split('_')[0])) out.push(m);
+    seed = hash32(`${seed}|${out.length}|${pool.length}`);
+  }
+  return out;
+}
+
+export function missionState() {
+  const key = todayKey();
+  if (store.missions?.date !== key) store.missions = { date: key, done: {}, progress: {}, bonus: false };
+  return store.missions;
+}
+
+function missionEvent(event, data) {
+  const st = missionState();
+  let changed = false;
+  for (const m of todaysMissions(st.date)) {
+    if (st.done[m.id] || !m.on(event, data)) continue;
+    const n = Math.min(m.goal, (st.progress[m.id] || 0) + 1);
+    st.progress = { ...st.progress, [m.id]: n };
+    changed = true;
+    if (n >= m.goal) {
+      st.done = { ...st.done, [m.id]: true };
+      queue.push(() => { sfx.achievement(); toast(h('span.ach-toast', h('span.ach-ico', m.icon), h('span', h('small', 'Mission complete'), h('b', m.text))), 3800); });
+      flush();
+      addXP(m.xp, true);
+    }
+  }
+  if (!st.bonus && todaysMissions(st.date).every((m) => st.done[m.id])) {
+    st.bonus = true;
+    changed = true;
+    queue.push(() => { sfx.fanfare(); toast(h('span.ach-toast', h('span.ach-ico', '🏆'), h('span', h('small', 'All missions cleared'), h('b', `+${MISSION_BONUS} XP bonus`))), 3800); });
+    flush();
+    addXP(MISSION_BONUS, true);
+  }
+  if (changed) { store.missions = { ...st }; save(); }
+}
+
+export function missionsCard(msUntilNext, fmtClock) {
+  const st = missionState();
+  const ms = todaysMissions(st.date);
+  const done = ms.filter((m) => st.done[m.id]).length;
+  return h('section.card.missions-card',
+    h('div.row', { style: { justifyContent: 'space-between', marginBottom: '10px' } },
+      h('h3', '🎯 Daily missions'),
+      h('span.chip', done === 3 ? '🏆 All clear' : `${done}/3 · resets in ${fmtClock(msUntilNext())}`)),
+    h('div.missions', ms.map((m) => {
+      const n = st.progress[m.id] || 0;
+      const ok = st.done[m.id];
+      return h('div.mission', { class: ok ? 'done' : '' },
+        h('span.mission-ico', ok ? '✓' : m.icon),
+        h('div', h('div.mission-text', m.text), h('span.xpbar', h('i', { style: { width: `${Math.round((n / m.goal) * 100)}%` } }))),
+        h('span.mission-xp', m.goal > 1 && !ok ? `${n}/${m.goal}` : `+${m.xp}`));
+    })),
+    h('small.faint.mission-foot', st.bonus ? `Bonus earned: +${MISSION_BONUS} XP ✦` : `Clear all three for a +${MISSION_BONUS} XP bonus`));
 }

@@ -8,7 +8,8 @@ import { answerView, resultView } from './round.js';
 import { store, save } from './store.js';
 import { sfx, music } from './audio.js';
 import { burst, confetti } from './fx.js';
-import { track, myAvatar, openProfile, AVATARS, ACH_AVATARS } from './progress.js';
+import { track, myAvatar, openProfile, levelInfo, AVATARS, ACH_AVATARS } from './progress.js';
+import { account } from './cloud.js';
 
 export const COLORS = ['#8b6cff', '#ff7ad9', '#ffd166', '#4be3b0', '#5cc8ff', '#ff8f5c', '#c3f25c', '#ff5c7a', '#b8a6ff', '#7af0ff'];
 const REACTIONS = ['🔥', '😂', '🤯', '👏', '😭', '🌟'];
@@ -61,7 +62,8 @@ class PartyHost {
   }
 
   // -- membership -----------------------------------------------------------
-  join(cid, { secret, name, color, avatar }) {
+  join(cid, { secret, name, color, avatar, lvl }) {
+    lvl = Math.max(1, Math.min(999, Math.floor(Number(lvl)) || 1));
     name = String(name || 'Player').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Player';
     avatar = AVATAR_SET.has(avatar) ? avatar : '';
     secret = String(secret || cid).slice(0, 40);
@@ -86,6 +88,7 @@ class PartyHost {
       p.connected = true;
       p.color = color;
       p.avatar = avatar || p.avatar;
+      p.lvl = lvl;
       if (wasAway) this.emitLocal({ t: 'back', name: p.name });
     } else {
       if ([...this.players.values()].filter((x) => x.connected).length >= MAX_PLAYERS) {
@@ -97,7 +100,7 @@ class PartyHost {
       const taken = new Set([...this.players.values()].map((x) => x.name.toLowerCase()));
       let n = name, k = 2;
       while (taken.has(n.toLowerCase())) n = `${name.slice(0, 13)} ${k++}`;
-      p = { id: pid, name: n, color, avatar, score: 0, last: 0, connected: true, host: cid === 'host', powers: { boost: 1, shield: 1 } };
+      p = { id: pid, name: n, color, avatar, lvl, score: 0, last: 0, connected: true, host: cid === 'host', powers: { boost: 1, shield: 1 } };
       this.players.set(pid, p);
       this.secrets.set(secret, pid);
       if (cid !== 'host') { this.emitLocal({ t: 'joined', name: n }); sfx.join(); }
@@ -239,7 +242,7 @@ class PartyHost {
   lobbyInfo() {
     const host = this.players.get('host');
     return {
-      code: this.code, name: this.settings.name, host: host?.name || '', avatar: host?.avatar || '',
+      code: this.code, name: this.settings.name, host: host?.name || '', avatar: host?.avatar || '', lvl: host?.lvl || 1,
       players: [...this.players.values()].filter((p) => p.connected).length, max: MAX_PLAYERS,
       phase: this.phase, round: this.round + 1, total: this.prompts.length || this.settings.rounds,
     };
@@ -440,7 +443,7 @@ class PartyHost {
       awards: this.phase === 'final' ? this.awards : null,
       seconds: this.settings.seconds,
       players: [...this.players.values()].map((pl) => ({
-        id: pl.id, name: pl.name, color: pl.color, avatar: pl.avatar, score: pl.score, last: pl.last, connected: pl.connected, host: pl.host,
+        id: pl.id, name: pl.name, color: pl.color, avatar: pl.avatar, lvl: pl.lvl, score: pl.score, last: pl.last, connected: pl.connected, host: pl.host,
         locked: !!this.answers[pl.id], powers: pl.powers, power: this.phase === 'round' || this.phase === 'reveal' ? this.used[pl.id] || null : null,
       })),
       reveal: this.phase === 'reveal' || this.phase === 'final' ? this.revealData : null,
@@ -473,7 +476,7 @@ export function partyHome(app, presetCode = '') {
   const prof = store.profile;
   let color = Number(prof.color) || 0;
   let visibility = 'public';
-  const name = h('input.field', { value: prof.name || '', placeholder: 'Your name', maxlength: 16, autocomplete: 'nickname', 'aria-label': 'Your name' });
+  const name = h('input.field', { value: account.username || prof.name || '', placeholder: 'Your name', maxlength: 16, autocomplete: 'nickname', 'aria-label': 'Your name', readOnly: !!account.username, title: account.username ? 'Your account username' : '' });
   const lobbyName = h('input.field', { placeholder: `${prof.name || 'My'}’s Party`, maxlength: 32, 'aria-label': 'Party name' });
   name.addEventListener('input', () => { lobbyName.placeholder = `${name.value.trim() || 'My'}’s Party`; });
   const code = h('input.field', {
@@ -567,7 +570,7 @@ export function partyHome(app, presetCode = '') {
           h('span.lobby-av', l.avatar || '🪐'),
           h('span.lobby-main',
             h('b', String(l.name || 'Star Party').slice(0, 32)),
-            h('small', `hosted by ${String(l.host || '?').slice(0, 16)} · ${live ? (l.phase === 'final' ? 'wrapping up' : `round ${l.round}/${l.total}`) : 'in lobby'}`)),
+            h('small', `hosted by ${String(l.host || '?').slice(0, 16)} (Lv ${Number(l.lvl) || 1}) · ${live ? (l.phase === 'final' ? 'wrapping up' : `round ${l.round}/${l.total}`) : 'in lobby'}`)),
           h('span.lobby-count', { class: full ? 'full' : '' }, `${l.players}/${l.max}`),
           h('span.lobby-go', full ? 'Full' : live ? 'Join ▸' : 'Join'));
       }));
@@ -736,7 +739,7 @@ function runClient(app, conn, me, code) {
 
   const send = (msg) => conn.send(msg);
   const meP = () => state?.players.find((p) => p.id === myId);
-  const hello = () => send({ t: 'hello', secret: me.secret, name: me.name, color: me.color, avatar: myAvatar() });
+  const hello = () => send({ t: 'hello', secret: me.secret, name: me.name, color: me.color, avatar: myAvatar(), lvl: levelInfo().level });
 
   const showBanner = (kind) => {
     banner?.remove();
@@ -827,7 +830,7 @@ function runClient(app, conn, me, code) {
   const playerChips = () => h('div.players', state.players.map((p) => h('div.player', { class: `${p.locked ? 'locked' : ''} ${p.connected ? '' : 'off'}`, style: { '--pc': COLORS[p.color] } },
     avatar(p),
     h('div', { style: { minWidth: 0, flex: 1 } },
-      h('div.name', p.name, p.id === myId ? ' (you)' : ''),
+      h('div.name', p.name, h('span.lvl-pill', `Lv ${p.lvl || 1}`), p.id === myId ? ' (you)' : ''),
       h('div.sub', !p.connected ? h('span.offline', '📡 reconnecting…') : state.phase === 'round' ? (p.locked ? '✓ locked in' : 'thinking…') : p.host ? '★ host' : `${p.score} pts`)),
     kickBtn(p))));
 
@@ -890,7 +893,7 @@ function runClient(app, conn, me, code) {
         h('div.lane-info',
           h('span.lane-rank', i + 1),
           p.avatar ? h('span.lane-av', p.avatar) : null,
-          h('span.lane-name', p.name, p.id === myId ? h('small', ' you') : ''),
+          h('span.lane-name', p.name, h('small.lane-lvl', ` Lv${p.lvl || 1}`), p.id === myId ? h('small', ' you') : ''),
           p.power ? h('span.lane-power', { title: POWERS[p.power].name }, POWERS[p.power].icon) : null,
           state.phase === 'round' ? h('span.lane-status', !p.connected ? '📡' : p.locked ? '✓ locked' : h('span.waiting-dots', '')) : null,
           h('span.lane-gap', { class: i === 0 ? 'lead' : '' }, gap),

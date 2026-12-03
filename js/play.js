@@ -7,6 +7,7 @@ import { track } from './progress.js';
 import { answerView, resultView, progressDots, constellation } from './round.js';
 import { sfx, music } from './audio.js';
 import { confetti } from './fx.js';
+import { cloudEnabled, account, submitDaily, myRank, topScores } from './cloud.js';
 
 export const DAILY_SECONDS = 25;
 const RELAXED_SECONDS = 45;
@@ -135,6 +136,7 @@ function summaryView(app, { mode, key, prompts, title, rec, fresh }) {
         mode === 'practice'
           ? h('button.btn', { onclick: () => app.go('practice') }, 'Practice again')
           : h('button.btn', { onclick: () => app.go('party') }, '🎉 Start a Star Party'))),
+    mode === 'daily' && cloudEnabled ? globalCard(app, key, rec) : null,
     mode === 'daily' ? h('section.card.center',
       h('div.eyebrow', 'Next Daily Sky in'),
       h('div', { style: { fontFamily: 'var(--display)', fontSize: '2rem', fontWeight: 700, marginTop: '6px' } }, countdown),
@@ -154,6 +156,33 @@ function summaryView(app, { mode, key, prompts, title, rec, fresh }) {
   }
   return el;
 }
+
+/** "You placed #12 of 340" plus today's top five. */
+function globalCard(app, key, rec) {
+  const box = h('section.card.global-card', h('div.row', { style: { justifyContent: 'space-between' } }, h('h3', '🌍 Today’s leaderboard'), h('button.btn.small', { onclick: () => app.go('leaderboard') }, 'Full board →')));
+  const body = h('div.global-body', h('div.lobby-empty', h('span.spin'), 'Comparing with everyone…'));
+  box.append(body);
+  if (!account.username) {
+    body.replaceChildren(h('div.center', h('p.muted', 'Sign in to put your score on today’s global leaderboard and see how you rank.'),
+      h('button.btn.primary', { onclick: () => app.openAuth() }, '✦ Sign in or create account')));
+    return box;
+  }
+  (async () => {
+    try {
+      await submitDaily(key, rec.score, rec.results.map((r) => r.tier || 0).join(''));
+      const [{ rank, total }, top] = await Promise.all([myRank('daily', key, rec.score), topScores('daily', key, 5)]);
+      const pct = total > 1 ? Math.max(1, Math.round((rank / total) * 100)) : 100;
+      body.replaceChildren(
+        h('div.global-rank', h('div.big', `#${rank}`), h('div', h('b', `of ${total.toLocaleString()} player${total === 1 ? '' : 's'} today`), h('small.muted', total > 1 ? `Top ${pct}% ✦ you beat ${Math.max(0, total - rank)} player${total - rank === 1 ? '' : 's'}` : 'You’re the first one here!'))),
+        h('div.lb-mini', top.map((r, i) => h('div.lb-row', { class: r.uid === account.user.uid ? 'me' : '' },
+          h('span.lb-rank', ['🥇', '🥈', '🥉'][i] || i + 1), h('span.lb-av', r.a || '🧑‍🚀'), h('span.lb-name', r.u), h('span.lb-grid', gridDots(r.g)), h('span.lb-score', r.s)))));
+    } catch {
+      body.replaceChildren(h('p.muted.center', 'Couldn’t reach the leaderboard right now.'));
+    }
+  })();
+  return box;
+}
+export const gridDots = (g = '') => String(g).split('').map((t) => (Number(t) ? tierInfo(Number(t)).emoji : MISS_EMOJI)).join('');
 
 export function dailyStatus(key) {
   const d = store.daily[key];

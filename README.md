@@ -31,6 +31,9 @@ Made a typo? You'll get a **“Did you mean…?”** prompt: press Enter to acce
 
 - **🌍 Daily Sky:** a new set of 7 prompts every day at midnight UTC, identical for every player. It's generated deterministically from the date, so no server is needed, and it avoids repeating recent prompts.
 - **🎉 Star Party (multiplayer):** host a room, share a 4-letter code or invite link, and play live. Everyone answers at once. **If two players give the same answer, both get half points.** It has a lobby with host settings (rounds, timer, prompt mix), a live **🚀 Star Race** leaderboard (every player is a rocket racing toward a planet, with their gap to the leader), round reveals where rockets fly forward, a final podium, emoji reactions and play-again. **Vote kicking:** anyone can start a 30-second vote to remove a player, which passes on a majority of the other players. The host can remove players directly, and removed players can't rejoin. Connections are built to survive real networks: TURN relays for strict NATs and mobile data, heartbeats, automatic reconnects, and seats that keep your score if you refresh or your phone drops Wi-Fi.
+- **👤 Accounts:** sign in with Google or a username and password, from any device. Usernames are unique (3–16 characters). Everything is saved to the account: stats, streaks, daily history, XP, achievements, avatars, Blitz best, missions and settings. Guest progress on a device is merged into the account the first time you sign in.
+- **🏆 Global leaderboards:** today's Daily Sky, all-time XP and Blitz best, with your rank and percentile ("you beat 82% of players today") and tappable player cards.
+- **🎯 Daily missions:** three new missions every day (the same for everyone), each worth XP, plus a bonus for clearing all three.
 - **🌍 Public & private lobbies:** hosts name their party and choose who can join. Public parties show up live in the **Open Parties** browser next to the host/join form, so anyone can hop in. Private parties are code-only. Up to 12 players.
 - **🚀 Party power-ups & drama:** a 3-2-1 launch before every round, **Boost** (double points) and **Shield** (immune to the matching penalty) once per game, a double-points final round, a +10 speed bonus for the first lock-in, drumroll reveals, emoji avatars and end-of-game awards (Rarest Find, Speed Demon, Big Bang, Mind Meld, Lone Wolf, Lost in Space). Each extra can be toggled in the lobby.
 - **⚡ Blitz:** 60 seconds and endless prompts. Each answer builds a combo multiplier (up to ×3) and skipping breaks it. Your personal best is saved.
@@ -73,6 +76,30 @@ npm run build
 3. The included workflow (`.github/workflows/pages.yml`) rebuilds the data, runs the tests and publishes the site.
 
 Any other static host (Netlify, Vercel, Cloudflare Pages, itch.io) also works: upload the repo as-is.
+
+## ✦ Turn on accounts (Firebase, free tier)
+
+Accounts, cloud saves and leaderboards use Firebase. Until it's configured, the game runs in guest-only mode and hides the account features.
+
+1. Go to https://console.firebase.google.com, click **Create a project** and follow the steps (Google Analytics is optional).
+2. **Build → Authentication → Get started.** Under **Sign-in method**, enable **Email/Password** and **Google**.
+3. In **Authentication → Settings → Authorized domains**, add your site's domain (for example `yourname.github.io`).
+4. **Build → Firestore Database → Create database.** Choose production mode and any location.
+5. In **Firestore → Rules**, replace everything with the contents of [`firestore.rules`](firestore.rules) and click **Publish**.
+6. In **Project settings → General → Your apps**, add a **Web app** (the `</>` icon). Copy the `firebaseConfig` values into `js/config.js`:
+
+   ```js
+   export const FIREBASE = {
+     apiKey: '…',
+     authDomain: 'your-project.firebaseapp.com',
+     projectId: 'your-project',
+     appId: '…',
+   };
+   ```
+
+7. Commit and push. These values are public identifiers, not secrets: the rules file controls who can read and write what.
+
+Username/password accounts never ask for an email. To test the whole account flow offline, add `?net=local` to the URL. That uses a built-in fake backend in your browser.
 
 ## ✦ Adding or editing answers
 

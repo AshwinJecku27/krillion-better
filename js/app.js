@@ -7,7 +7,9 @@ import { playRun, DAILY_SECONDS } from './play.js';
 import { partyHome, leaveParty } from './party.js';
 import { playBlitz } from './blitz.js';
 import { transportKind } from './net.js';
-import { profileBadge, openProfile } from './progress.js';
+import { profileBadge, openProfile, missionsCard } from './progress.js';
+import { cloudEnabled, initCloud, account } from './cloud.js';
+import { initAccountUI, openAuth, leaderboardScreen } from './account.js';
 import { startSky, setReducedMotion, warp } from './fx.js';
 import { sfx, setSound, soundOn, setMusic, music } from './audio.js';
 
@@ -28,6 +30,8 @@ const app = {
     else location.hash = target;
   },
   openStats: () => openStats(),
+  openAuth: (m) => openAuth(m),
+  refresh: () => route_(),
 };
 
 // ------------------------------------------------------------- routing ---
@@ -47,6 +51,7 @@ async function route_() {
       case 'archive': return arg ? await startDaily(arg, true) : archiveScreen();
       case 'practice': return arg ? await startPractice(arg.split(',')) : practiceScreen();
       case 'library': return libraryScreen();
+      case 'leaderboard': return cloudEnabled ? leaderboardScreen(arg) : homeScreen();
       case 'blitz': loading('Fueling the thrusters…'); return await playBlitz(app);
       case 'party': return partyHome(app, arg || '');
       default: return homeScreen();
@@ -85,6 +90,10 @@ function homeScreen() {
 
   mount(h('div.screen',
     h('div.home-top', profileBadge(() => openProfile(homeScreen))),
+    cloudEnabled && !account.username ? h('button.guest-banner', { onclick: () => openAuth('signup') },
+      h('span.gb-ico', '☁️'),
+      h('span', h('b', 'Save your progress everywhere'), h('small', 'Create an account to keep your streaks, levels and unlocks on every device — and join the global leaderboards.')),
+      h('span.gb-go', 'Sign up →')) : null,
     h('div.hero',
       h('div.hero-logo-wrap', h('img.hero-logo', { src: 'assets/logo.svg', alt: '' }), h('span.orbiter'), h('span.orbiter.b')),
       h('h1', h('span.grad-text', 'LONGSHOT')),
@@ -102,6 +111,7 @@ function homeScreen() {
             h('div', { style: { textAlign: 'right' } }, h('div.muted', { style: { fontSize: '.85rem' } }, 'Next sky in'), h('div', { style: { fontFamily: 'var(--display)', fontSize: '1.3rem', fontWeight: 700 } }, countdown))),
           h('button.btn.primary.block', { onclick: () => app.go('daily') }, 'See my constellation ✦'))
         : h('button.btn.primary.block', { onclick: () => app.go('daily') }, status === 'progress' ? 'Continue today’s sky ✦' : 'Play today’s sky ✦')),
+    missionsCard(msUntilNext, fmtClock),
     h('div.mode-grid',
       h('button.mode.party', { onclick: () => app.go('party') },
         h('span.ico', '🎉'),
@@ -111,6 +121,7 @@ function homeScreen() {
         h('span.ico', '⚡'),
         h('div', h('b', 'Blitz'), h('small', store.blitzBest ? `60 seconds, endless prompts, combo multipliers · best ${store.blitzBest}` : '60 seconds, endless prompts, combo multipliers.')),
         h('span.go', '→')),
+      cloudEnabled ? h('button.mode.lb', { onclick: () => app.go('leaderboard') }, h('span.ico', '🏆'), h('div', h('b', 'Leaderboards'), h('small', 'Today’s best skies, top XP and Blitz records worldwide.')), h('span.go', '→')) : null,
       h('button.mode', { onclick: () => app.go('practice') }, h('span.ico', '🎯'), h('div', h('b', 'Practice'), h('small', 'Unlimited random prompts or pick a category.'))),
       h('button.mode', { onclick: () => app.go('archive') }, h('span.ico', '📅'), h('div', h('b', 'Archive'), h('small', 'Replay every past Daily Sky.'))),
       h('button.mode', { onclick: () => app.go('library') }, h('span.ico', '📚'), h('div', h('b', 'Library'), h('small', `Browse all ${bs.categories + bs.wordPrompts} prompts.`))),
@@ -301,7 +312,7 @@ function openSettings() {
     toggleRow('Relaxed timer', '45 seconds per prompt in practice & archive', st.relaxed, (v) => set('relaxed', v)),
     h('div.spacer'),
     h('button.btn.danger.block', { onclick: () => {
-      if (confirm('Erase all stats, streaks and history on this device?')) { resetAll(); apply(); closeModal(); toast('All data erased'); app.go('home'); }
+      if (confirm(account.username ? 'Erase ALL progress on your account (every device)? This can’t be undone.' : 'Erase all stats, streaks and history on this device?')) { resetAll(); apply(); closeModal(); toast('All data erased'); app.go('home'); }
     } }, 'Reset all data')));
 }
 
@@ -356,10 +367,14 @@ async function boot() {
   const legacy = location.hash.match(/^#party=([A-Za-z]{4})/);
   if (legacy) history.replaceState(null, '', `#/party/${legacy[1].toUpperCase()}`);
 
+  initAccountUI(app);
+  const cloudReady = initCloud().catch((e) => console.warn('Accounts unavailable:', e));
   const res = await fetch('data/bank.json');
   if (!res.ok) throw new Error('Could not load the answer bank');
   app.bank = new Bank(await res.json());
   addEventListener('hashchange', route_);
+  // Give a signed-in session a moment to load so the first screen shows account data.
+  await Promise.race([cloudReady, new Promise((r) => setTimeout(r, 1500))]);
   await route_();
   // Warm the dictionary in the background so the daily starts instantly.
   setTimeout(() => app.ensureDict().catch(() => {}), 600);
