@@ -243,7 +243,7 @@ function openHelp(after) {
       h('span.dot', { style: { background: t.color, boxShadow: `0 0 10px ${t.color}` } }),
       h('div', h('b', t.name), h('div.muted', { style: { fontSize: '.85rem' } }, t.blurb)),
       h('b', { style: { color: t.color } }, `+${t.points}`)))),
-    h('p', '✎ Typos are auto-corrected. Not on our list? You can keep trying until the timer runs out.'),
+    h('p', '✎ Made a typo? We’ll ask “Did you mean…?” — press Enter to accept or keep typing. Not on our list? Keep trying until the timer runs out.'),
     h('p', '🌍 Everyone gets the same sky each day (resets at midnight UTC). Share your constellation, keep your streak, and throw a ', h('b', 'Star Party'), ' to play live with friends.'),
     h('button.btn.primary.block', { onclick: () => closeModal() }, after ? 'Let’s go ✦' : 'Got it')),
   { onClose: after });
@@ -284,6 +284,7 @@ function openSettings() {
   modal('Settings', h('div',
     toggleRow('Sound effects', 'Chimes, ticks and fanfares', st.sound, (v) => set('sound', v)),
     toggleRow('Reduce motion', 'Calmer animations, no particles', st.reduceMotion, (v) => set('reduceMotion', v)),
+    toggleRow('Ask before autocorrecting', 'Show “Did you mean…?” instead of fixing typos automatically', st.confirmCorrect !== false, (v) => set('confirmCorrect', v)),
     toggleRow('Relaxed timer', '45 seconds per prompt in practice & archive', st.relaxed, (v) => set('relaxed', v)),
     h('div.spacer'),
     h('button.btn.danger.block', { onclick: () => {

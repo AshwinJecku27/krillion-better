@@ -3,7 +3,7 @@
 // players give the same answer, both get only half points.
 import { h, mount, toast, copyText, modal, closeModal, GROUP_ICONS, GROUP_NAMES } from './ui.js';
 import { tierInfo, scoreRound, shuffle } from './engine.js';
-import { hostParty, joinParty, makeCode, cleanCode } from './net.js';
+import { hostParty, joinParty, makeCode, cleanCode, randomToken } from './net.js';
 import { answerView, resultView } from './round.js';
 import { store, save } from './store.js';
 import { sfx } from './audio.js';
@@ -31,7 +31,11 @@ class PartyHost {
     this.app = app;
     this.code = code;
     this.t = transport;
-    this.players = new Map();
+    this.players = new Map(); // public player id -> player
+    this.secrets = new Map(); // private rejoin token -> player id
+    this.pidOf = new Map(); // connection id -> player id
+    this.connOf = new Map(); // player id -> connection id
+    this.seq = 0;
     this.settings = { ...DEFAULTS };
     this.phase = 'lobby';
     this.round = 0;
@@ -42,43 +46,107 @@ class PartyHost {
     this.localListeners = new Set();
   }
 
-  addPlayer(id, { name, color }, isHost = false) {
-    name = String(name || 'Player').slice(0, 16).trim() || 'Player';
-    // Reconnecting players (same name, currently offline) keep their score.
-    const ghost = [...this.players.values()].find((p) => !p.connected && p.name.toLowerCase() === name.toLowerCase());
-    if (ghost) { this.players.delete(ghost.id); ghost.id = id; ghost.connected = true; ghost.color = color; this.players.set(id, ghost); }
-    else this.players.set(id, { id, name, color: Number(color) % COLORS.length, score: 0, connected: true, host: isHost, last: 0 });
+  // -- membership -----------------------------------------------------------
+  join(cid, { secret, name, color }) {
+    name = String(name || 'Player').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Player';
+    secret = String(secret || cid).slice(0, 40);
+    let pid = this.secrets.get(secret);
+    let p = pid && this.players.get(pid);
+    if (p) {
+      // A known player coming back (refresh, flaky Wi-Fi, phone woke up).
+      const old = this.connOf.get(pid);
+      if (old && old !== cid) { this.pidOf.delete(old); this.t.kick?.(old); }
+      clearTimeout(p.dropTimer);
+      const wasAway = !p.connected;
+      p.connected = true;
+      p.color = Number(color) % COLORS.length || 0;
+      if (wasAway) this.emitLocal({ t: 'back', name: p.name });
+    } else {
+      pid = cid === 'host' ? 'host' : `p${++this.seq}`;
+      const taken = new Set([...this.players.values()].map((x) => x.name.toLowerCase()));
+      let n = name, k = 2;
+      while (taken.has(n.toLowerCase())) n = `${name.slice(0, 13)} ${k++}`;
+      p = { id: pid, name: n, color: Number(color) % COLORS.length || 0, score: 0, last: 0, connected: true, host: cid === 'host' };
+      this.players.set(pid, p);
+      this.secrets.set(secret, pid);
+      if (cid !== 'host') { this.emitLocal({ t: 'joined', name: n }); sfx.join(); }
+    }
+    this.pidOf.set(cid, pid);
+    this.connOf.set(pid, cid);
+    const mine = this.answers[pid];
+    this.sendCid(cid, { t: 'welcome', id: pid, round: this.round, locked: this.phase === 'round' && mine ? mine.verdict : null });
     this.push();
-    if (!isHost) this.emitLocal({ t: 'joined', name });
   }
 
-  removePlayer(id) {
-    const p = this.players.get(id);
+  /** The transport noticed a connection died. Keep the seat warm. */
+  dropConn(cid) {
+    const pid = this.pidOf.get(cid);
+    if (!pid) return;
+    this.pidOf.delete(cid);
+    if (this.connOf.get(pid) !== cid) return; // already replaced by a newer connection
+    this.connOf.delete(pid);
+    const p = this.players.get(pid);
     if (!p) return;
     p.connected = false;
-    if (this.phase === 'lobby') this.players.delete(id);
+    this.emitLocal({ t: 'away', name: p.name });
+    // In the lobby, forget players who don't come back within a little while.
+    if (this.phase === 'lobby') p.dropTimer = setTimeout(() => { if (!p.connected && this.phase === 'lobby') this.forget(pid); }, 30000);
     this.push();
-    this.emitLocal({ t: 'left', name: p.name });
     if (this.phase === 'round') this.maybeEndEarly();
   }
 
-  handle(id, msg) {
-    const p = this.players.get(id);
-    switch (msg?.t) {
-      case 'hello': this.addPlayer(id, msg, id === 'host'); break;
-      case 'submit': this.submit(id, msg); break;
+  /** A player chose to leave. */
+  leave(pid) {
+    const p = this.players.get(pid);
+    if (!p) return;
+    const cid = this.connOf.get(pid);
+    if (cid) { this.pidOf.delete(cid); this.connOf.delete(pid); }
+    p.connected = false;
+    if (this.phase === 'lobby') this.forget(pid);
+    this.emitLocal({ t: 'left', name: p.name });
+    this.push();
+    if (this.phase === 'round') this.maybeEndEarly();
+  }
+
+  forget(pid) {
+    this.players.delete(pid);
+    for (const [sec, id] of this.secrets) if (id === pid) this.secrets.delete(sec);
+    this.push();
+  }
+
+  handle(cid, msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'hello') return this.join(cid, msg);
+    const pid = this.pidOf.get(cid);
+    if (!pid) return;
+    const p = this.players.get(pid);
+    switch (msg.t) {
+      case 'submit': this.submit(pid, msg); break;
+      case 'bye': this.leave(pid); break;
       case 'react':
         if (p && REACTIONS.includes(msg.emoji)) this.broadcast({ t: 'react', emoji: msg.emoji, name: p.name, color: p.color });
         break;
       default:
-        if (id !== 'host') return; // only the host can drive the game
-        if (msg.t === 'settings' && this.phase === 'lobby') { Object.assign(this.settings, msg.settings); this.push(); }
+        if (cid !== 'host') return; // only the host can drive the game
+        if (msg.t === 'settings' && this.phase === 'lobby') { this.applySettings(msg.settings); this.push(); }
         if (msg.t === 'start' && (this.phase === 'lobby' || this.phase === 'final')) this.start();
         if (msg.t === 'next' && this.phase === 'reveal') this.next();
-        if (msg.t === 'lobby') { this.phase = 'lobby'; clearTimeout(this.timer); this.push(); }
+        if (msg.t === 'kick' && msg.id !== 'host') this.forget(msg.id);
+        if (msg.t === 'lobby') {
+          this.phase = 'lobby';
+          clearTimeout(this.timer);
+          for (const [id, pl] of this.players) if (!pl.connected) this.forget(id);
+          this.push();
+        }
     }
   }
 
+  applySettings(next = {}) {
+    const ok = { rounds: [5, 7, 10, 15], seconds: [15, 25, 40, 60], mix: ['mixed', 'categories', 'words'] };
+    for (const [k, allowed] of Object.entries(ok)) if (allowed.includes(next[k])) this.settings[k] = next[k];
+  }
+
+  // -- game flow ------------------------------------------------------------
   start() {
     const { mix, rounds } = this.settings;
     const cats = shuffle(this.app.bank.categoryIds);
@@ -93,8 +161,8 @@ class PartyHost {
     }
     this.prompts = pool.slice(0, rounds);
     this.round = 0;
+    for (const [id, p] of this.players) if (!p.connected) this.forget(id);
     for (const p of this.players.values()) { p.score = 0; p.last = 0; }
-    for (const [id, p] of this.players) if (!p.connected) this.players.delete(id);
     this.beginRound();
   }
 
@@ -108,15 +176,25 @@ class PartyHost {
     this.push();
   }
 
-  submit(id, msg) {
-    const reply = (m) => this.send(id, { t: 'verdict', req: msg.req, ...m });
+  submit(pid, msg) {
+    const reply = (m) => this.send(pid, { t: 'verdict', req: msg.req, ...m });
     if (this.phase !== 'round' || msg.round !== this.round) return reply({ ok: false, reason: 'error', hint: 'That round is over.' });
-    if (this.answers[id]) return reply({ ok: false, reason: 'error', hint: 'You already locked in.' });
+    const prev = this.answers[pid];
+    if (prev) return reply(prev.req === msg.req ? prev.verdict : { ok: false, reason: 'error', hint: 'You already locked in.' });
     const promptId = this.prompts[this.round];
-    const r = this.app.bank.check(promptId, String(msg.text || '').slice(0, 60));
+    const text = String(msg.text || '').slice(0, 60);
+    const r = this.app.bank.check(promptId, text);
     if (!r.ok) return reply({ ok: false, reason: r.reason, hint: r.hint });
-    this.answers[id] = { key: r.entry.key, display: r.entry.display, tier: r.entry.tier, corrected: !!r.corrected, input: msg.text };
-    reply({ ok: true, entry: r.entry, corrected: r.corrected, via: r.via, points: r.points });
+    let entry = r.entry;
+    if (r.corrected) {
+      // Autocorrections must be confirmed by the player before they count.
+      if (!msg.accept) return reply({ ok: true, corrected: true, entry: r.entry, alternatives: r.alternatives, points: r.points });
+      entry = (r.alternatives || [r.entry]).find((e) => e.key === msg.accept);
+      if (!entry) return reply({ ok: false, reason: 'error', hint: 'That suggestion expired — try again.' });
+    }
+    const verdict = { ok: true, entry, corrected: r.corrected, via: r.via, points: tierInfo(entry.tier).points };
+    this.answers[pid] = { key: entry.key, display: entry.display, tier: entry.tier, corrected: !!r.corrected, input: text, req: msg.req, verdict };
+    reply(verdict);
     this.push();
     this.maybeEndEarly();
   }
@@ -133,7 +211,10 @@ class PartyHost {
     if (this.phase !== 'round') return;
     clearTimeout(this.timer);
     const all = {};
-    for (const p of this.players.values()) all[p.id] = this.answers[p.id] || null;
+    for (const p of this.players.values()) {
+      const a = this.answers[p.id];
+      all[p.id] = a ? { key: a.key, display: a.display, tier: a.tier, corrected: a.corrected } : null;
+    }
     const scored = scoreRound(all);
     for (const p of this.players.values()) { p.last = scored[p.id]?.points || 0; p.score += p.last; }
     const promptId = this.prompts[this.round];
@@ -180,9 +261,15 @@ class PartyHost {
 
   push() { const s = this.snapshot(); this.broadcast({ t: 'state', s }); }
   broadcast(msg) { this.t.broadcast(msg); this.emitLocal(msg); }
-  send(id, msg) { if (id === 'host') this.emitLocal(msg); else this.t.send(id, msg); }
+  send(pid, msg) { const cid = this.connOf.get(pid); if (cid) this.sendCid(cid, msg); }
+  sendCid(cid, msg) { if (cid === 'host') this.emitLocal(msg); else this.t.send(cid, msg); }
   emitLocal(msg) { for (const fn of this.localListeners) fn(msg); }
-  destroy() { clearTimeout(this.timer); this.t.close(); }
+  destroy() {
+    clearTimeout(this.timer);
+    this.t.broadcast({ t: 'end' });
+    // Give the goodbye a moment to leave before tearing the connections down.
+    setTimeout(() => this.t.close(), 250);
+  }
 }
 
 // ======================================================================
@@ -263,23 +350,25 @@ async function startHosting(app, me) {
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt++) {
     const code = makeCode();
-    let host;
+    let host = null;
+    const early = []; // events that arrive before the host object exists
     try {
       const transport = await hostParty(code, {
-        onJoin: () => sfx.join(),
-        onMessage: (id, msg) => host.handle(id, msg),
-        onLeave: (id) => host.removePlayer(id),
+        onJoin: () => {},
+        onMessage: (cid, msg) => (host ? host.handle(cid, msg) : early.push([cid, msg])),
+        onLeave: (cid) => host?.dropConn(cid),
         onError: (m) => toast(m),
       });
       host = new PartyHost(app, code, transport);
+      for (const [cid, msg] of early) host.handle(cid, msg);
       const conn = {
-        id: 'host',
         isHost: true,
-        send: (msg) => host.handle('host', msg),
+        send: (msg) => { host.handle('host', msg); return true; },
         listen: (fn) => host.localListeners.add(fn),
+        onStatus: () => {},
         close: () => host.destroy(),
       };
-      runClient(app, conn, me, code);
+      runClient(app, conn, { ...me, secret: 'host' }, code);
       return;
     } catch (e) {
       lastErr = e;
@@ -289,19 +378,28 @@ async function startHosting(app, me) {
   throw lastErr;
 }
 
+/** Each tab keeps a private token per party so a refresh rejoins the same seat. */
+function seatToken(code) {
+  const k = `longshot:seat:${code}`;
+  let t = null;
+  try { t = sessionStorage.getItem(k); } catch { /* storage blocked */ }
+  if (!t) { t = randomToken(); try { sessionStorage.setItem(k, t); } catch { /* ignore */ } }
+  return t;
+}
+
 async function startJoining(app, me, code) {
   let onMsg = () => {};
-  let onClose = () => {};
-  const t = await joinParty(code, { onMessage: (m) => onMsg(m), onClose: () => onClose() });
+  let onStatus = () => {};
+  const t = await joinParty(code, { onMessage: (m) => onMsg(m), onStatus: (s) => onStatus(s) });
   const conn = {
-    id: t.id,
     isHost: false,
     send: (msg) => t.send(msg),
     listen: (fn) => { onMsg = fn; },
-    onClose: (fn) => { onClose = fn; },
-    close: () => t.close(),
+    onStatus: (fn) => { onStatus = fn; },
+    get connected() { return t.connected; },
+    close: () => { t.send({ t: 'bye' }); setTimeout(() => t.close(), 120); },
   };
-  runClient(app, conn, me, code);
+  runClient(app, conn, { ...me, secret: seatToken(code) }, code);
 }
 
 // ======================================================================
@@ -317,13 +415,74 @@ function runClient(app, conn, me, code) {
   let chipsBox = null;
   let tick = null;
 
+  let myId = conn.isHost ? 'host' : null;
+  let myLock = null; // { round, verdict } restored after a reconnect
+  let banner = null;
+  let wake = null;
+
+  // Keep the screen awake: a sleeping phone drops the connection (and if it's
+  // the host's phone, the whole party).
+  const grabWake = async () => {
+    try { if ('wakeLock' in navigator && document.visibilityState === 'visible' && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch { /* not allowed */ }
+  };
+  const onVis = () => { if (document.visibilityState === 'visible') grabWake(); };
+  document.addEventListener('visibilitychange', onVis);
+  grabWake();
+  // Tell everyone when the host closes the tab, instead of leaving them hanging.
+  const onHide = () => { if (conn.isHost) conn.close(); else conn.send({ t: 'bye' }); };
+  addEventListener('pagehide', onHide);
+
   session = {
-    destroy: () => { clearInterval(tick); roundView?.destroy?.(); conn.close(); reactBar.remove(); document.body.classList.remove('in-party'); closeModal(); },
+    destroy: () => {
+      clearInterval(tick);
+      roundView?.destroy?.();
+      removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVis);
+      wake?.release?.().catch(() => {});
+      conn.close();
+      reactBar.remove();
+      banner?.remove();
+      document.body.classList.remove('in-party');
+      closeModal();
+    },
   };
   history.replaceState(null, '', `#/party/${code}`);
 
   const send = (msg) => conn.send(msg);
-  const meP = () => state?.players.find((p) => p.id === conn.id);
+  const meP = () => state?.players.find((p) => p.id === myId);
+  const hello = () => send({ t: 'hello', secret: me.secret, name: me.name, color: me.color });
+
+  const showBanner = (kind) => {
+    banner?.remove();
+    banner = null;
+    if (kind === 'reconnecting') banner = h('div.net-banner', { role: 'status' }, h('span.spin'), 'Connection lost — reconnecting…');
+    if (kind === 'ok') {
+      banner = h('div.net-banner.ok', { role: 'status' }, '✓ Back in the party');
+      const b = banner;
+      setTimeout(() => { b.remove(); if (banner === b) banner = null; }, 1800);
+    }
+    if (banner) document.body.append(banner);
+  };
+
+  const ended = (title, text, retry) => {
+    if (session === null) return;
+    leaveParty();
+    mount(h('div.screen', h('section.card.center',
+      h('div', { style: { fontSize: '2.6rem' } }, '🌘'),
+      h('h2', title),
+      h('p.muted', text),
+      h('div.row', { style: { justifyContent: 'center', marginTop: '10px' } },
+        retry ? h('button.btn.primary', { onclick: () => app.go(`party/${code}`) }, '↻ Try to rejoin') : null,
+        h('button.btn', { class: retry ? '' : 'primary', onclick: () => app.go('party') }, 'Back to Star Party'),
+        h('button.btn', { onclick: () => app.go('home') }, 'Home')))));
+  };
+
+  conn.onStatus((st) => {
+    if (session === null) return;
+    if (st === 'reconnecting') showBanner('reconnecting');
+    else if (st === 'connected') { hello(); showBanner('ok'); }
+    else if (st === 'lost') ended('Connection lost', 'We couldn’t get back into the party. The host may have left, or your network is blocking the connection.', true);
+  });
 
   // -- reactions ----------------------------------------------------------
   const reactBar = h('div.reactions', { role: 'toolbar', 'aria-label': 'Reactions' },
@@ -338,22 +497,23 @@ function runClient(app, conn, me, code) {
   };
 
   conn.listen((msg) => {
+    if (session === null) return;
     if (msg.t === 'state') { state = msg.s; render(); }
+    else if (msg.t === 'welcome') {
+      myId = msg.id;
+      if (msg.locked && !myResult) {
+        // We had locked in before the connection blipped: show that, not the input.
+        myLock = { round: msg.round, verdict: msg.locked };
+        if (state && rendered.phase === 'round' && rendered.round === msg.round) { rendered = { phase: null, round: -1 }; render(); }
+      }
+    }
     else if (msg.t === 'verdict') { pending.get(msg.req)?.(msg); pending.delete(msg.req); }
     else if (msg.t === 'react') floaty(msg);
     else if (msg.t === 'joined') toast(`✦ ${msg.name} joined`);
     else if (msg.t === 'left') toast(`${msg.name} left`);
-  });
-  conn.onClose?.(() => {
-    if (session === null) return;
-    leaveParty();
-    mount(h('div.screen', h('section.card.center',
-      h('div', { style: { fontSize: '2.6rem' } }, '🌘'),
-      h('h2', 'The party ended'),
-      h('p.muted', 'The host closed the party or the connection dropped.'),
-      h('div.row', { style: { justifyContent: 'center', marginTop: '10px' } },
-        h('button.btn.primary', { onclick: () => app.go('party') }, 'Back to Star Party'),
-        h('button.btn', { onclick: () => app.go('home') }, 'Home')))));
+    else if (msg.t === 'away') toast(`📡 ${msg.name} lost connection — holding their seat`);
+    else if (msg.t === 'back') toast(`✦ ${msg.name} is back`);
+    else if (msg.t === 'end' && !conn.isHost) ended('The party ended', 'The host closed the party.', false);
   });
 
   // -- helpers --------------------------------------------------------------
@@ -367,8 +527,8 @@ function runClient(app, conn, me, code) {
   const playerChips = () => h('div.players', state.players.map((p) => h('div.player', { class: `${p.locked ? 'locked' : ''} ${p.connected ? '' : 'off'}` },
     avatar(p),
     h('div', { style: { minWidth: 0 } },
-      h('div.name', p.name, p.id === conn.id ? ' (you)' : ''),
-      h('div.sub', state.phase === 'round' ? (p.locked ? '✓ locked in' : 'thinking…') : p.host ? '★ host' : `${p.score} pts`)))));
+      h('div.name', p.name, p.id === myId ? ' (you)' : ''),
+      h('div.sub', !p.connected ? h('span.offline', '📡 reconnecting…') : state.phase === 'round' ? (p.locked ? '✓ locked in' : 'thinking…') : p.host ? '★ host' : `${p.score} pts`)))));
 
   // -- rendering ------------------------------------------------------------
   function render() {
@@ -418,12 +578,41 @@ function runClient(app, conn, me, code) {
       h('div', { style: { marginTop: '16px' } },
         conn.isHost
           ? h('button.btn.primary.block', { onclick: () => send({ t: 'start' }) }, n < 2 ? 'Start (solo test) ✦' : `Start with ${n} players ✦`)
-          : h('div.card.center.muted', h('span.waiting-dots', 'Waiting for the host to start'))),
+          : h('div.card.center.muted', h('span.waiting-dots', 'Waiting for the host to start')),
+        conn.isHost ? h('p.host-note', '📡 You’re the host — your browser runs the game. Keep this tab open and your screen on.') : null),
       h('p.center.faint', { style: { fontSize: '.82rem', marginTop: '16px', marginBottom: '60px' } }, 'Rules: rarer answers score more. If two players give the same answer, they both get half.')));
+  }
+
+  /** Send a request to the host and wait for its verdict, re-sending through hiccups. */
+  function ask(msg) {
+    return new Promise((resolve) => {
+      const req = ++reqId;
+      let tries = 0;
+      const finish = (v) => { clearInterval(again); pending.delete(req); resolve(v); };
+      pending.set(req, finish);
+      const fire = () => send({ ...msg, req });
+      fire();
+      const again = setInterval(() => {
+        if (!pending.has(req)) return clearInterval(again);
+        if (++tries >= 6) finish({ ok: false, reason: 'error', hint: 'No response from the host — try again.' });
+        else fire(); // the host answers duplicates idempotently
+      }, 2000);
+    });
   }
 
   function renderRound() {
     myResult = null;
+    if (myLock && myLock.round === state.round) {
+      // We'd already locked in before reconnecting: go straight to waiting.
+      const v = myLock.verdict;
+      myLock = null;
+      chipsBox = h('div', { style: { marginTop: '14px' } }, playerChips());
+      myResult = { ...v.entry, corrected: v.corrected, via: v.via };
+      mount(resultView({ result: myResult, input: '', hud: header(`Round ${state.round + 1}/${state.total}`), celebrate: false,
+        extra: h('div', { style: { marginTop: '18px' } }, h('div.muted', { style: { fontSize: '.9rem', marginBottom: '10px' } }, h('span.waiting-dots', 'Locked in! Waiting for the others')), chipsBox) }).el);
+      return;
+    }
+    myLock = null;
     const p = state.prompt;
     const deadline = Date.now() + state.msLeft;
     const roundNo = state.round;
@@ -435,12 +624,8 @@ function runClient(app, conn, me, code) {
       deadline,
       hud,
       footNote: h('span.faint', { style: { fontSize: '.85rem' } }, 'Matching someone splits the points!'),
-      check: (text) => new Promise((resolve) => {
-        const req = ++reqId;
-        pending.set(req, resolve);
-        send({ t: 'submit', text, round: roundNo, req });
-        setTimeout(() => { if (pending.has(req)) { pending.delete(req); resolve({ ok: false, reason: 'error', hint: 'No response from host — try again.' }); } }, 6000);
-      }),
+      check: (text) => ask({ t: 'submit', text, round: roundNo }),
+      confirm: (text, entry) => ask({ t: 'submit', text, round: roundNo, accept: entry.key }),
       onLock: (res, input) => {
         myResult = { ...res.entry, corrected: res.corrected, via: res.via };
         const v = resultView({ result: myResult, input, hud: header(`Round ${state.round + 1}/${state.total}`), celebrate: true,
@@ -465,7 +650,7 @@ function runClient(app, conn, me, code) {
     tick = setInterval(updateCountdown, 250);
     updateCountdown();
     const last = state.round + 1 >= state.total;
-    const mine = answers.find((a) => a.pid === conn.id);
+    const mine = answers.find((a) => a.pid === myId);
     mount(h('div.screen',
       header(`Round ${state.round + 1}/${state.total}`),
       h('section.card',
@@ -488,7 +673,7 @@ function runClient(app, conn, me, code) {
       h('section.card',
         h('h3', { style: { marginBottom: '12px' } }, 'Standings'),
         h('div.scoreboard', ranked().map((p, i) => h('div.sb-row',
-          h('span.sb-rank', i + 1), avatar(p), h('div', { style: { fontWeight: 650 } }, p.name, p.id === conn.id ? h('span.faint', ' (you)') : ''),
+          h('span.sb-rank', i + 1), avatar(p), h('div', { style: { fontWeight: 650 } }, p.name, p.id === myId ? h('span.faint', ' (you)') : ''),
           h('div.sb-pts', p.score, p.last ? h('small', { style: { color: 'var(--good)' } }, `+${p.last}`) : null))))),
       h('div', { style: { margin: '16px 0 70px' } }, conn.isHost
         ? h('button.btn.primary.block', { onclick: () => send({ t: 'next' }) }, last ? 'Final results' : 'Next round', nextLbl)
@@ -501,7 +686,7 @@ function runClient(app, conn, me, code) {
     const place = (p, cls, n) => p ? h('div.place', { class: cls },
       avatar(p, '46px'), h('div', { style: { fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' } }, p.name),
       h('div.muted', { style: { fontSize: '.85rem' } }, `${p.score} pts`), h('div.block', n)) : h('div');
-    const won = r[0]?.id === conn.id;
+    const won = r[0]?.id === myId;
     mount(h('div.screen',
       header('Final results', h('span')),
       h('section.card.center',
@@ -520,7 +705,7 @@ function runClient(app, conn, me, code) {
   }
 
   // Say hello last: for the host this renders synchronously.
-  send({ t: 'hello', name: me.name, color: me.color });
+  hello();
 
   function confirmLeave() {
     if (!conn.isHost) { app.go('home'); return; }

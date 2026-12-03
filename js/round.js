@@ -3,6 +3,9 @@
 import { h, announce, countUp, GROUP_ICONS, GROUP_NAMES } from './ui.js';
 import { tierInfo } from './engine.js';
 import { sfx } from './audio.js';
+import { store } from './store.js';
+
+const askBeforeCorrecting = () => store.settings?.confirmCorrect !== false;
 import { burst, confetti } from './fx.js';
 
 export function progressDots(total, results, current) {
@@ -16,7 +19,9 @@ export function progressDots(total, results, current) {
 
 /**
  * Input phase of a round.
- * opts: { prompt, deadline (ms epoch | null), check(text) -> Promise<result>, onLock(result, input), onTimeout(), onSkip?(), hud, footNote }
+ * opts: { prompt, deadline (ms epoch | null), check(text) -> Promise<result>,
+ *         confirm?(text, entry) -> Promise<result> (accept an autocorrect suggestion),
+ *         onLock(result, input), onTimeout(), onSkip?(), hud, footNote }
  */
 export function answerView(opts) {
   const { prompt } = opts;
@@ -35,22 +40,51 @@ export function answerView(opts) {
   const form = h('form.answer-row', { onsubmit: (e) => { e.preventDefault(); submit(); } }, input, go);
   input.addEventListener('input', () => { sfx.type(); help.classList.remove('err'); });
 
-  async function submit() {
-    if (done) return;
-    const text = input.value.trim();
-    if (!text) { input.focus(); return; }
+  // "Did you mean…?" — autocorrections only count once the player confirms.
+  const suggestBox = h('div.suggest', { hidden: true, role: 'group', 'aria-label': 'Autocorrect suggestions' });
+  let suggesting = null; // { text, res }
+  const clearSuggest = () => { suggesting = null; suggestBox.hidden = true; suggestBox.replaceChildren(); };
+  input.addEventListener('input', () => { if (suggesting) clearSuggest(); });
+
+  async function lock(res, text) {
+    done = true;
+    cancelAnimationFrame(raf);
+    input.disabled = true;
+    opts.onLock(res, text);
+  }
+
+  async function accept(entry) {
+    if (done || !suggesting) return;
+    const { text, res } = suggesting;
+    clearSuggest();
     go.disabled = true;
-    let res;
-    try { res = await opts.check(text); } catch (err) { res = { ok: false, reason: 'error', hint: err.message }; }
+    let out;
+    try {
+      out = opts.confirm ? await opts.confirm(text, entry) : { ...res, ok: true, entry, corrected: true, points: tierInfo(entry.tier).points };
+    } catch (err) { out = { ok: false, reason: 'error', hint: err.message }; }
     go.disabled = false;
     if (done) return;
-    if (res.ok) {
-      done = true;
-      cancelAnimationFrame(raf);
-      input.disabled = true;
-      opts.onLock(res, text);
-      return;
-    }
+    if (out.ok) return lock(out, text);
+    showError(out, text);
+  }
+
+  function showSuggest(text, res) {
+    suggesting = { text, res };
+    const alts = (res.alternatives?.length ? res.alternatives : [res.entry]).slice(0, 3);
+    sfx.click();
+    suggestBox.replaceChildren(
+      h('div.suggest-q', '✎ Did you mean'),
+      h('div.suggest-opts', alts.map((e, i) => h('button.suggest-btn', {
+        type: 'button', class: i === 0 ? 'first' : '', onclick: () => accept(e),
+      }, e.display, i === 0 ? h('span.kbd', 'Enter') : null))),
+      h('button.link-btn.suggest-no', { type: 'button', onclick: () => { clearSuggest(); input.select(); input.focus(); } }, 'No — let me retype ', h('span.kbd', 'Esc')));
+    suggestBox.hidden = false;
+    help.classList.remove('err');
+    help.textContent = '';
+    announce(`Did you mean ${alts.map((e) => e.display).join(', or ')}? Press Enter to accept the first.`);
+  }
+
+  function showError(res, text) {
     sfx.error();
     form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake');
     help.classList.add('err');
@@ -59,6 +93,35 @@ export function answerView(opts) {
       : `Hmm, “${text}” isn’t on our list. Try another!`;
     announce(help.textContent);
     input.select();
+  }
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && suggesting) { e.preventDefault(); clearSuggest(); input.select(); }
+  });
+
+  async function submit() {
+    if (done) return;
+    const text = input.value.trim();
+    if (!text) { input.focus(); return; }
+    if (suggesting && suggesting.text === text) {
+      // Enter on an unchanged answer = accept the top suggestion.
+      const first = suggesting.res.alternatives?.[0] || suggesting.res.entry;
+      return accept(first);
+    }
+    clearSuggest();
+    go.disabled = true;
+    let res;
+    try { res = await opts.check(text); } catch (err) { res = { ok: false, reason: 'error', hint: err.message }; }
+    go.disabled = false;
+    if (done) return;
+    if (res.ok && res.corrected && askBeforeCorrecting()) return showSuggest(text, res);
+    if (res.ok && res.corrected && opts.confirm) {
+      // Auto-accept mode in a party still has to tell the host which one.
+      suggesting = { text, res };
+      return accept(res.entry);
+    }
+    if (res.ok) return lock(res, text);
+    showError(res, text);
   }
 
   const tickTimer = () => {
@@ -94,6 +157,7 @@ export function answerView(opts) {
       h('h1.prompt-text', prompt.prompt),
       opts.deadline ? timer : null,
       form,
+      suggestBox,
       help,
       h('div.round-foot',
         opts.footNote || h('span.faint', { style: { fontSize: '.85rem' } }, h('span.kbd', 'Enter'), ' to submit'),

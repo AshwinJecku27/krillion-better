@@ -423,3 +423,23 @@ footer.site a { color: var(--muted); }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+
+/* ---- "Did you mean…?" autocorrect confirmation ---- */
+.suggest { margin-top: 12px; padding: 14px; border-radius: var(--radius-sm); background: linear-gradient(135deg, rgba(139, 108, 255, 0.16), rgba(255, 122, 217, 0.1)); border: 1px solid rgba(139, 108, 255, 0.45); animation: pop 0.25s var(--spring); }
+.suggest[hidden] { display: none; }
+.suggest-q { font-size: 0.85rem; color: var(--muted); margin-bottom: 10px; font-weight: 600; letter-spacing: 0.02em; }
+.suggest-opts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.suggest-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: 650 1rem var(--display); cursor: pointer; transition: transform 0.15s var(--ease), background 0.15s; }
+.suggest-btn:hover, .suggest-btn:focus-visible { background: var(--surface-3); transform: translateY(-1px); }
+.suggest-btn.first { background: var(--grad); border-color: transparent; color: #120b2b; }
+.suggest-btn.first .kbd { border-color: rgba(0, 0, 0, 0.3); color: #120b2b; }
+.suggest-no { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 0.85rem; }
+
+/* ---- Star Party connection banner ---- */
+.net-banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 999px; background: rgba(20, 14, 48, 0.92); border: 1px solid rgba(255, 209, 102, 0.5); color: var(--accent-3); font-size: 0.9rem; font-weight: 600; box-shadow: var(--shadow); backdrop-filter: blur(10px); animation: pop 0.25s var(--spring); }
+.net-banner .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
+.net-banner.ok { color: var(--good); border-color: rgba(75, 227, 176, 0.5); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.player.off { opacity: 0.45; }
+.player .sub .offline { color: var(--accent-3); }
+.host-note { font-size: 0.8rem; color: var(--faint); text-align: center; margin-top: 10px; }
