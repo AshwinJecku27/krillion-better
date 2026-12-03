@@ -5,8 +5,8 @@ import { dailyPrompts, todayKey, puzzleNumber, msUntilNext, addDays, firstKey, P
 import { store, save, resetAll, computeStats } from './store.js';
 import { playRun, DAILY_SECONDS } from './play.js';
 import { partyHome, leaveParty } from './party.js';
-import { startSky, setReducedMotion } from './fx.js';
-import { sfx, setSound, soundOn } from './audio.js';
+import { startSky, setReducedMotion, warp } from './fx.js';
+import { sfx, setSound, soundOn, setMusic, music } from './audio.js';
 
 const app = {
   bank: null,
@@ -28,11 +28,16 @@ const app = {
 };
 
 // ------------------------------------------------------------- routing ---
+let lastRoute = null;
 async function route_() {
   closeModal();
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const [name, arg] = parts;
   if (name !== 'party') leaveParty();
+  // Hyperspace between sections; the game screens pick their own music.
+  if (lastRoute !== null && lastRoute !== name) { warp(); sfx.warp(); }
+  lastRoute = name;
+  if (!['daily', 'party'].includes(name) && !(name === 'archive' && arg) && !(name === 'practice' && arg)) music.play('menu');
   try {
     switch (name) {
       case 'daily': return await startDaily(todayKey());
@@ -76,7 +81,7 @@ function homeScreen() {
 
   mount(h('div.screen',
     h('div.hero',
-      h('img.hero-logo', { src: 'assets/logo.svg', alt: '' }),
+      h('div.hero-logo-wrap', h('img.hero-logo', { src: 'assets/logo.svg', alt: '' }), h('span.orbiter'), h('span.orbiter.b')),
       h('h1', h('span.grad-text', 'LONGSHOT')),
       h('p', 'Seven prompts. One answer each. The rarer your answer, the brighter you shine.')),
     h('section.card.daily-card',
@@ -282,7 +287,8 @@ function openSettings() {
   const st = store.settings;
   const set = (k, v) => { store.settings = { ...store.settings, [k]: v }; apply(); };
   modal('Settings', h('div',
-    toggleRow('Sound effects', 'Chimes, ticks and fanfares', st.sound, (v) => set('sound', v)),
+    toggleRow('Music', 'A generative space soundtrack that follows the game', st.music !== false, (v) => set('music', v)),
+    toggleRow('Sound effects', 'Chimes, ticks, whooshes and fanfares', st.sound, (v) => set('sound', v)),
     toggleRow('Reduce motion', 'Calmer animations, no particles', st.reduceMotion, (v) => set('reduceMotion', v)),
     toggleRow('Ask before autocorrecting', 'Show “Did you mean…?” instead of fixing typos automatically', st.confirmCorrect !== false, (v) => set('confirmCorrect', v)),
     toggleRow('Relaxed timer', '45 seconds per prompt in practice & archive', st.relaxed, (v) => set('relaxed', v)),
@@ -297,8 +303,9 @@ const SPEAKER_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 function apply() {
   const st = store.settings;
   setSound(st.sound);
+  setMusic(st.music !== false);
   setReducedMotion(st.reduceMotion);
-  document.getElementById('soundBtn').innerHTML = st.sound ? SPEAKER_ON : SPEAKER_OFF;
+  document.getElementById('soundBtn').innerHTML = st.sound || st.music !== false ? SPEAKER_ON : SPEAKER_OFF;
 }
 
 // ----------------------------------------------------------------- boot ---
@@ -311,8 +318,33 @@ async function boot() {
     if (a === 'help') openHelp();
     if (a === 'stats') openStats();
     if (a === 'settings') openSettings();
-    if (a === 'sound') { store.settings = { ...store.settings, sound: !soundOn() }; apply(); sfx.click(); toast(soundOn() ? '🔊 Sound on' : '🔇 Sound off', 1200); }
+    if (a === 'sound') {
+      // One-tap mute for everything; settings has separate music/sfx toggles.
+      const on = !(store.settings.sound || store.settings.music !== false);
+      store.settings = { ...store.settings, sound: on, music: on };
+      apply(); sfx.click(); toast(on ? '🔊 Music & sound on' : '🔇 Muted', 1200);
+    }
   });
+  // Browsers only allow audio after a user gesture: start the music then.
+  const unlock = () => { music.unlock(); removeEventListener('pointerdown', unlock); removeEventListener('keydown', unlock); };
+  addEventListener('pointerdown', unlock);
+  addEventListener('keydown', unlock);
+  // Cards glow where the pointer is.
+  document.addEventListener('pointermove', (e) => {
+    const c = e.target.closest?.('.card, .mode');
+    if (!c) return;
+    const r = c.getBoundingClientRect();
+    c.style.setProperty('--mx', `${e.clientX - r.left}px`);
+    c.style.setProperty('--my', `${e.clientY - r.top}px`);
+  }, { passive: true });
+  // Tiny hover/click blips on buttons.
+  let lastHover = null;
+  document.addEventListener('pointerover', (e) => {
+    const b = e.target.closest?.('.btn, .mode, .suggest-btn, .swatch, .seg button, .list-item, .icon-btn');
+    if (b && b !== lastHover && e.pointerType === 'mouse') sfx.hover();
+    lastHover = b;
+  });
+  document.addEventListener('click', (e) => { if (e.target.closest?.('.btn, .mode, .seg button, .icon-btn, .list-item')) sfx.click(); }, true);
   // Legacy invite links: #party=CODE
   const legacy = location.hash.match(/^#party=([A-Za-z]{4})/);
   if (legacy) history.replaceState(null, '', `#/party/${legacy[1].toUpperCase()}`);

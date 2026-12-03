@@ -2,7 +2,7 @@
 // the rarity reveal shown after an answer locks in.
 import { h, announce, countUp, GROUP_ICONS, GROUP_NAMES } from './ui.js';
 import { tierInfo } from './engine.js';
-import { sfx } from './audio.js';
+import { sfx, music } from './audio.js';
 import { store } from './store.js';
 
 const askBeforeCorrecting = () => store.settings?.confirmCorrect !== false;
@@ -47,6 +47,8 @@ export function answerView(opts) {
   input.addEventListener('input', () => { if (suggesting) clearSuggest(); });
 
   async function lock(res, text) {
+    sfx.lock();
+    music.setTension(0);
     done = true;
     cancelAnimationFrame(raf);
     input.disabled = true;
@@ -71,7 +73,7 @@ export function answerView(opts) {
   function showSuggest(text, res) {
     suggesting = { text, res };
     const alts = (res.alternatives?.length ? res.alternatives : [res.entry]).slice(0, 3);
-    sfx.click();
+    sfx.suggest();
     suggestBox.replaceChildren(
       h('div.suggest-q', '✎ Did you mean'),
       h('div.suggest-opts', alts.map((e, i) => h('button.suggest-btn', {
@@ -137,10 +139,17 @@ export function answerView(opts) {
     const warn = left < 5000;
     timer.classList.toggle('warn', warn);
     label.classList.toggle('warn', warn);
-    if (warn && secs !== lastTick && secs > 0) { lastTick = secs; sfx.tick(); }
+    if (secs !== lastTick) {
+      lastTick = secs;
+      music.setTension(left < 8000 ? 1 - left / 8000 + 0.4 : 0);
+      if (secs > 0 && secs <= 3) sfx.countdown(secs);
+      else if (warn && secs > 0) sfx.tick();
+    }
     if (left <= 0) {
       done = true;
       input.disabled = true;
+      music.setTension(0);
+      sfx.countdown(0);
       opts.onTimeout();
       return;
     }
@@ -163,6 +172,8 @@ export function answerView(opts) {
         opts.footNote || h('span.faint', { style: { fontSize: '.85rem' } }, h('span.kbd', 'Enter'), ' to submit'),
         opts.onSkip ? h('button.link-btn', { type: 'button', onclick: () => { if (!done) { done = true; cancelAnimationFrame(raf); opts.onSkip(); } } }, 'Skip') : null)));
 
+  music.play('round');
+  music.setTension(0);
   requestAnimationFrame(() => { input.focus(); tickTimer(); });
   return {
     el,
@@ -172,7 +183,7 @@ export function answerView(opts) {
 }
 
 /** The big reveal after a lock-in (or a miss). */
-export function resultView({ result, input, reveal, hud, nextLabel = 'Next prompt', onNext, extra, celebrate = true }) {
+export function resultView({ result, input, reveal, hud, nextLabel = 'Next prompt', onNext, extra, celebrate = true, keepMusic = false }) {
   const t = result ? tierInfo(result.tier) : null;
   const orb = h('div.tier-orb', { class: t ? '' : 'miss', style: t ? { '--c': t.color } : null });
   const pts = h('span', '0');
@@ -194,6 +205,7 @@ export function resultView({ result, input, reveal, hud, nextLabel = 'Next promp
         h('div.faint', { style: { fontSize: '.82rem' } }, `${reveal.total.toLocaleString()} accepted answers for this prompt.`)) : null,
       next ? h('div', { style: { marginTop: '22px' } }, next) : null));
 
+  if (!keepMusic) music.play('reveal');
   if (t) {
     countUp(pts, t.points, 700);
     announce(`${t.name}! ${result.display}, plus ${t.points} points.`);

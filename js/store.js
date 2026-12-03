@@ -2,7 +2,7 @@
 const KEY = 'longshot:v1';
 
 const blank = () => ({
-  settings: { sound: true, reduceMotion: false, relaxed: false, confirmCorrect: true },
+  settings: { sound: true, music: true, reduceMotion: false, relaxed: false, confirmCorrect: true },
   profile: { name: '', color: 0 },
   daily: {},     // dateKey -> { results: [], score, done, startedAt }
   archive: {},   // dateKey -> { results, score, done }

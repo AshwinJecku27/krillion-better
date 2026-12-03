@@ -4,7 +4,7 @@ import { tierInfo, rankFor, MISS_EMOJI, hash32, MAX_PER_PROMPT } from './engine.
 import { store, save, recordFind } from './store.js';
 import { puzzleNumber, msUntilNext, todayKey } from './daily.js';
 import { answerView, resultView, progressDots, constellation } from './round.js';
-import { sfx } from './audio.js';
+import { sfx, music } from './audio.js';
 import { confetti } from './fx.js';
 
 export const DAILY_SECONDS = 25;
@@ -140,6 +140,7 @@ function summaryView(app, { mode, key, prompts, title, rec, fresh }) {
         h('button.btn.small', { onclick: () => app.openStats() }, '📊 Stats'))) : null,
     h('div.center', { style: { marginTop: '16px' } }, h('button.btn.ghost', { onclick: () => app.go('home') }, '← Home')));
 
+  music.play(fresh ? 'victory' : 'menu');
   if (fresh) {
     requestAnimationFrame(() => {
       countUp(scoreEl, rec.score, 1400);

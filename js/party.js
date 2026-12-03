@@ -6,12 +6,13 @@ import { tierInfo, scoreRound, shuffle } from './engine.js';
 import { hostParty, joinParty, makeCode, cleanCode, randomToken, transportKind } from './net.js';
 import { answerView, resultView } from './round.js';
 import { store, save } from './store.js';
-import { sfx } from './audio.js';
+import { sfx, music } from './audio.js';
 import { burst, confetti } from './fx.js';
 
 export const COLORS = ['#8b6cff', '#ff7ad9', '#ffd166', '#4be3b0', '#5cc8ff', '#ff8f5c', '#c3f25c', '#ff5c7a', '#b8a6ff', '#7af0ff'];
 const REACTIONS = ['🔥', '😂', '🤯', '👏', '😭', '🌟'];
 const REVEAL_SECONDS = 15;
+const VOTE_SECONDS = 30;
 const DEFAULTS = { rounds: 7, seconds: 25, mix: 'mixed' };
 
 let session = null; // active connection; torn down when leaving the party screen
@@ -36,6 +37,8 @@ class PartyHost {
     this.pidOf = new Map(); // connection id -> player id
     this.connOf = new Map(); // player id -> connection id
     this.seq = 0;
+    this.votes = new Map(); // target player id -> { voters: Set, endsAt, timer }
+    this.banned = new Set(); // rejoin tokens of kicked players
     this.settings = { ...DEFAULTS };
     this.phase = 'lobby';
     this.round = 0;
@@ -50,6 +53,16 @@ class PartyHost {
   join(cid, { secret, name, color }) {
     name = String(name || 'Player').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Player';
     secret = String(secret || cid).slice(0, 40);
+    if (this.banned.has(secret)) {
+      this.sendCid(cid, { t: 'kicked', reason: 'You were removed from this party.' });
+      setTimeout(() => this.t.kick?.(cid), 300);
+      return;
+    }
+    // Everyone gets their own colour so the race track is readable.
+    const used = new Set([...this.players.values()].filter((x) => x.connected && this.secrets.get(secret) !== x.id).map((x) => x.color));
+    color = Number(color) % COLORS.length || 0;
+    if (used.has(color)) color = COLORS.findIndex((_, i) => !used.has(i)) ?? color;
+    if (color < 0) color = 0;
     let pid = this.secrets.get(secret);
     let p = pid && this.players.get(pid);
     if (p) {
@@ -59,14 +72,14 @@ class PartyHost {
       clearTimeout(p.dropTimer);
       const wasAway = !p.connected;
       p.connected = true;
-      p.color = Number(color) % COLORS.length || 0;
+      p.color = color;
       if (wasAway) this.emitLocal({ t: 'back', name: p.name });
     } else {
       pid = cid === 'host' ? 'host' : `p${++this.seq}`;
       const taken = new Set([...this.players.values()].map((x) => x.name.toLowerCase()));
       let n = name, k = 2;
       while (taken.has(n.toLowerCase())) n = `${name.slice(0, 13)} ${k++}`;
-      p = { id: pid, name: n, color: Number(color) % COLORS.length || 0, score: 0, last: 0, connected: true, host: cid === 'host' };
+      p = { id: pid, name: n, color, score: 0, last: 0, connected: true, host: cid === 'host' };
       this.players.set(pid, p);
       this.secrets.set(secret, pid);
       if (cid !== 'host') { this.emitLocal({ t: 'joined', name: n }); sfx.join(); }
@@ -110,6 +123,9 @@ class PartyHost {
 
   forget(pid) {
     this.players.delete(pid);
+    const v = this.votes.get(pid);
+    if (v) { clearTimeout(v.timer); this.votes.delete(pid); }
+    for (const other of this.votes.values()) other.voters.delete(pid);
     for (const [sec, id] of this.secrets) if (id === pid) this.secrets.delete(sec);
     this.push();
   }
@@ -123,6 +139,8 @@ class PartyHost {
     switch (msg.t) {
       case 'submit': this.submit(pid, msg); break;
       case 'bye': this.leave(pid); break;
+      case 'votekick': this.voteKick(pid, String(msg.target)); break;
+      case 'unvote': { const v = this.votes.get(String(msg.target)); if (v) { v.voters.delete(pid); if (!v.voters.size) this.endVote(String(msg.target)); else this.push(); } break; }
       case 'react':
         if (p && REACTIONS.includes(msg.emoji)) this.broadcast({ t: 'react', emoji: msg.emoji, name: p.name, color: p.color });
         break;
@@ -131,7 +149,6 @@ class PartyHost {
         if (msg.t === 'settings' && this.phase === 'lobby') { this.applySettings(msg.settings); this.push(); }
         if (msg.t === 'start' && (this.phase === 'lobby' || this.phase === 'final')) this.start();
         if (msg.t === 'next' && this.phase === 'reveal') this.next();
-        if (msg.t === 'kick' && msg.id !== 'host') this.forget(msg.id);
         if (msg.t === 'lobby') {
           this.phase = 'lobby';
           clearTimeout(this.timer);
@@ -139,6 +156,53 @@ class PartyHost {
           this.push();
         }
     }
+  }
+
+  // -- vote kicking -----------------------------------------------------------
+  /** Players eligible to vote on kicking `target`: everyone else who's here. */
+  voters(target) { return [...this.players.values()].filter((p) => p.connected && p.id !== target); }
+  needed(target) { return Math.max(2, Math.floor(this.voters(target).length / 2) + 1); }
+
+  voteKick(voter, target) {
+    const t = this.players.get(target);
+    if (!t || target === 'host' || target === voter || !this.players.has(voter)) return;
+    if (voter === 'host') return this.kickPlayer(target, 'by the host');
+    let v = this.votes.get(target);
+    if (!v) {
+      v = { voters: new Set(), endsAt: Date.now() + VOTE_SECONDS * 1000 };
+      v.timer = setTimeout(() => {
+        if (this.votes.get(target) !== v) return;
+        this.endVote(target);
+        this.broadcast({ t: 'sys', text: `🗳️ The vote to remove ${t.name} didn’t pass`, sound: 'leave' });
+      }, VOTE_SECONDS * 1000);
+      this.votes.set(target, v);
+      this.broadcast({ t: 'vote', name: t.name, by: this.players.get(voter).name, target });
+    }
+    v.voters.add(voter);
+    const yes = this.voters(target).filter((p) => v.voters.has(p.id)).length;
+    // With only two players there's no majority to be had: the host decides.
+    if (this.voters(target).length >= 2 && yes >= this.needed(target)) this.kickPlayer(target, 'by vote');
+    else this.push();
+  }
+
+  endVote(target) {
+    const v = this.votes.get(target);
+    if (v) clearTimeout(v.timer);
+    this.votes.delete(target);
+    this.push();
+  }
+
+  kickPlayer(pid, how) {
+    const p = this.players.get(pid);
+    if (!p || pid === 'host') return;
+    for (const [sec, id] of this.secrets) if (id === pid) this.banned.add(sec);
+    this.send(pid, { t: 'kicked', reason: how === 'by vote' ? 'The other players voted to remove you.' : 'The host removed you from the party.' });
+    const cid = this.connOf.get(pid);
+    if (cid) { this.pidOf.delete(cid); this.connOf.delete(pid); setTimeout(() => this.t.kick?.(cid), 400); }
+    delete this.answers[pid];
+    this.forget(pid);
+    this.broadcast({ t: 'sys', text: `🚫 ${p.name} was removed ${how}`, sound: 'kick' });
+    if (this.phase === 'round') this.maybeEndEarly();
   }
 
   applySettings(next = {}) {
@@ -256,6 +320,7 @@ class PartyHost {
         locked: !!this.answers[pl.id],
       })),
       reveal: this.phase === 'reveal' || this.phase === 'final' ? this.revealData : null,
+      votes: [...this.votes].map(([target, v]) => ({ target, voters: [...v.voters], needed: this.needed(target), msLeft: v.endsAt - Date.now() })),
     };
   }
 
@@ -266,6 +331,7 @@ class PartyHost {
   emitLocal(msg) { for (const fn of this.localListeners) fn(msg); }
   destroy() {
     clearTimeout(this.timer);
+    for (const v of this.votes.values()) clearTimeout(v.timer);
     this.t.broadcast({ t: 'end' });
     // Give the goodbye a moment to leave before tearing the connections down.
     setTimeout(() => this.t.close(), 250);
@@ -439,6 +505,7 @@ function runClient(app, conn, me, code) {
   session = {
     destroy: () => {
       clearInterval(tick);
+      clearInterval(voteTick);
       roundView?.destroy?.();
       removeEventListener('pagehide', onHide);
       removeEventListener('beforeunload', onUnload);
@@ -446,6 +513,7 @@ function runClient(app, conn, me, code) {
       wake?.release?.().catch(() => {});
       conn.close();
       reactBar.remove();
+      voteBox.remove();
       banner?.remove();
       document.body.classList.remove('in-party');
       closeModal();
@@ -469,11 +537,12 @@ function runClient(app, conn, me, code) {
     if (banner) document.body.append(banner);
   };
 
-  const ended = (title, text, retry) => {
+  const ended = (title, text, retry, icon = '🌘') => {
     if (session === null) return;
     leaveParty();
+    music.play('menu');
     mount(h('div.screen', h('section.card.center',
-      h('div', { style: { fontSize: '2.6rem' } }, '🌘'),
+      h('div', { style: { fontSize: '2.6rem' } }, icon),
       h('h2', title),
       h('p.muted', text),
       h('div.row', { style: { justifyContent: 'center', marginTop: '10px' } },
@@ -503,7 +572,7 @@ function runClient(app, conn, me, code) {
 
   conn.listen((msg) => {
     if (session === null) return;
-    if (msg.t === 'state') { state = msg.s; render(); }
+    if (msg.t === 'state') { state = msg.s; stateAt = Date.now(); render(); }
     else if (msg.t === 'welcome') {
       myId = msg.id;
       if (msg.locked && !myResult) {
@@ -519,6 +588,12 @@ function runClient(app, conn, me, code) {
     else if (msg.t === 'away') toast(`📡 ${msg.name} lost connection — holding their seat`);
     else if (msg.t === 'back') toast(`✦ ${msg.name} is back`);
     else if (msg.t === 'end' && !conn.isHost) ended('The party ended', 'The host closed the party.', false);
+    else if (msg.t === 'kicked') { sfx.kick(); ended('You were removed', msg.reason || 'You were removed from the party.', false, '🚫'); }
+    else if (msg.t === 'vote') {
+      sfx.vote();
+      if (msg.target !== myId) toast(`🗳️ ${msg.by} started a vote to remove ${msg.name}`);
+    }
+    else if (msg.t === 'sys') { toast(msg.text, 3200); if (sfx[msg.sound]) sfx[msg.sound](); }
   });
 
   // -- helpers --------------------------------------------------------------
@@ -529,19 +604,102 @@ function runClient(app, conn, me, code) {
     h('div.row', { style: { gap: '8px' } }, h('span.chip', `Party ${state.code}`), h('span.chip', title)),
     right || h('div.score-pill', h('small', 'You'), ' ', meP()?.score ?? 0));
 
-  const playerChips = () => h('div.players', state.players.map((p) => h('div.player', { class: `${p.locked ? 'locked' : ''} ${p.connected ? '' : 'off'}` },
+  const canKick = (p) => p.id !== myId && !p.host && myId;
+  const kickBtn = (p) => canKick(p) ? h('button.kick-btn', {
+    type: 'button', title: conn.isHost ? `Remove ${p.name}` : `Vote to remove ${p.name}`, 'aria-label': conn.isHost ? `Remove ${p.name}` : `Vote to remove ${p.name}`,
+    onclick: (e) => { e.stopPropagation(); askKick(p); },
+  }, '🚫') : null;
+
+  const playerChips = () => h('div.players', state.players.map((p) => h('div.player', { class: `${p.locked ? 'locked' : ''} ${p.connected ? '' : 'off'}`, style: { '--pc': COLORS[p.color] } },
     avatar(p),
-    h('div', { style: { minWidth: 0 } },
+    h('div', { style: { minWidth: 0, flex: 1 } },
       h('div.name', p.name, p.id === myId ? ' (you)' : ''),
-      h('div.sub', !p.connected ? h('span.offline', '📡 reconnecting…') : state.phase === 'round' ? (p.locked ? '✓ locked in' : 'thinking…') : p.host ? '★ host' : `${p.score} pts`)))));
+      h('div.sub', !p.connected ? h('span.offline', '📡 reconnecting…') : state.phase === 'round' ? (p.locked ? '✓ locked in' : 'thinking…') : p.host ? '★ host' : `${p.score} pts`)),
+    kickBtn(p))));
+
+  function askKick(p) {
+    const voting = state.votes?.find((v) => v.target === p.id);
+    const others = state.players.filter((x) => x.connected && x.id !== p.id).length;
+    modal(conn.isHost ? `Remove ${p.name}?` : `Vote to remove ${p.name}?`, h('div',
+      h('p.muted', conn.isHost
+        ? 'They’ll be removed from the party right away and can’t rejoin with this code.'
+        : voting ? `A vote is already running — add yours. It needs ${voting.needed} of ${others} players.`
+          : `This starts a 30-second vote. It passes if a majority of the other players (${Math.max(2, Math.floor(others / 2) + 1)} of ${others}) agree.`),
+      h('div.row', { style: { marginTop: '14px' } },
+        h('button.btn.danger', { onclick: () => { closeModal(); send({ t: 'votekick', target: p.id }); } }, conn.isHost ? '🚫 Remove' : '🗳️ Vote to remove'),
+        h('button.btn', { onclick: closeModal }, 'Cancel'))));
+  }
+
+  // Live kick votes float above the reaction bar.
+  const voteBox = h('div.vote-box', { role: 'status', 'aria-live': 'polite' });
+  document.body.append(voteBox);
+  let stateAt = Date.now();
+  const voteTick = setInterval(() => { if (state?.votes?.length) renderVotes(); }, 1000);
+  function renderVotes() {
+    const votes = (state?.votes || []).filter((v) => state.players.some((p) => p.id === v.target));
+    voteBox.replaceChildren(...votes.map((v) => {
+      const target = state.players.find((p) => p.id === v.target);
+      const mine = v.voters.includes(myId);
+      const pct = Math.min(100, (v.voters.length / v.needed) * 100);
+      if (v.target === myId) {
+        return h('div.vote-card.me', h('div.vote-title', `⚠️ Players are voting to remove you`), h('div.vote-bar', h('i', { style: { width: `${pct}%` } })), h('div.vote-sub', `${v.voters.length}/${v.needed} votes`));
+      }
+      return h('div.vote-card',
+        h('div.vote-title', '🗳️ Remove ', h('b', { style: { color: COLORS[target.color] } }, target.name), '?'),
+        h('div.vote-bar', h('i', { style: { width: `${pct}%` } })),
+        h('div.vote-row',
+          h('span.vote-sub', `${v.voters.length}/${v.needed} votes · ${Math.max(0, Math.ceil((v.msLeft - (Date.now() - stateAt)) / 1000))}s`),
+          mine
+            ? h('button.btn.small', { onclick: () => send({ t: 'unvote', target: v.target }) }, '✓ Voted · undo')
+            : h('button.btn.small.danger', { onclick: () => send({ t: 'votekick', target: v.target }) }, conn.isHost ? 'Remove' : 'Vote yes')));
+    }));
+  }
+
+  // ---------------------------------------------------------------- race ---
+  // The Star Race: every player is a rocket flying toward the planet. The
+  // leader sits nearest the planet; everyone's gap to the leader is shown.
+  let lastPositions = new Map(); // pid -> score shown last time (for animation)
+  const ROCKET = (c) => `<svg viewBox="0 0 64 32" aria-hidden="true"><defs><linearGradient id="fl" x1="0" x2="1"><stop offset="0" stop-color="#ff7ad9" stop-opacity="0"/><stop offset=".6" stop-color="#ffd166"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><path class="flame" d="M2 16 Q12 9 20 13 L20 19 Q12 23 2 16Z" fill="url(#fl)"/><path d="M20 10 L44 10 Q58 12 62 16 Q58 20 44 22 L20 22 Z" fill="${c}"/><path d="M26 10 L20 2 L34 10Z M26 22 L20 30 L34 22Z" fill="${c}" opacity=".75"/><circle cx="46" cy="16" r="3.6" fill="#0b0d1c" stroke="#fff" stroke-width="1.4"/></svg>`;
+
+  function raceBoard({ animate = false, compact = false } = {}) {
+    const ps = ranked();
+    const lead = ps[0]?.score || 0;
+    const second = ps[1]?.score ?? 0;
+    const max = Math.max(lead, 1);
+    const pos = (score) => (lead === 0 ? 4 : 4 + (score / max) * 80);
+    const rows = ps.map((p, i) => {
+      const from = animate ? (lastPositions.get(p.id) ?? p.score - (p.last || 0)) : p.score;
+      const gap = i === 0 ? (ps.length > 1 && lead > second ? `👑 +${lead - second} ahead` : ps.length > 1 && lead > 0 ? '👑 tied for first' : '') : lead - p.score > 0 ? `−${lead - p.score}` : lead > 0 ? 'tied' : '';
+      const rocket = h('div.rocket', { class: `${p.locked ? 'locked' : ''}`, style: { left: `${pos(from)}%` } });
+      rocket.innerHTML = ROCKET(COLORS[p.color]);
+      const row = h('div.lane', { class: `${p.id === myId ? 'me' : ''} ${p.connected ? '' : 'off'} ${i === 0 && lead > 0 ? 'leader' : ''}`, style: { '--pc': COLORS[p.color] } },
+        h('div.lane-info',
+          h('span.lane-rank', i + 1),
+          h('span.lane-name', p.name, p.id === myId ? h('small', ' you') : ''),
+          state.phase === 'round' ? h('span.lane-status', !p.connected ? '📡' : p.locked ? '✓ locked' : h('span.waiting-dots', '')) : null,
+          h('span.lane-gap', { class: i === 0 ? 'lead' : '' }, gap),
+          h('span.lane-score', p.score, animate && p.last ? h('small.lane-plus', `+${p.last}`) : null)),
+        h('div.track', h('div.trail', { style: { width: `${pos(from)}%` } }), rocket));
+      if (animate) requestAnimationFrame(() => requestAnimationFrame(() => {
+        rocket.style.left = `${pos(p.score)}%`;
+        row.querySelector('.trail').style.width = `${pos(p.score)}%`;
+      }));
+      return row;
+    });
+    lastPositions = new Map(ps.map((p) => [p.id, p.score]));
+    return h('section.card.race', { class: compact ? 'compact' : '' },
+      h('div.race-head', h('h3', '🚀 Star Race'), h('span.planet-goal', { 'aria-hidden': 'true' }, '🪐')),
+      h('div.lanes', rows));
+  }
 
   // -- rendering ------------------------------------------------------------
   function render() {
     const key = { phase: state.phase, round: state.round };
     const same = key.phase === rendered.phase && key.round === rendered.round;
+    renderVotes();
     if (same) {
       // Only refresh the live parts so typed text and animations survive.
-      if (chipsBox) chipsBox.replaceChildren(playerChips());
+      if (chipsBox) chipsBox.replaceChildren(chipsBox.dataset.race ? raceBoard({ compact: true }) : playerChips());
       if (state.phase === 'lobby') renderLobby();
       return;
     }
@@ -557,6 +715,7 @@ function runClient(app, conn, me, code) {
   }
 
   function renderLobby() {
+    music.play('lobby');
     const s = state.settings;
     const link = `${location.origin}${location.pathname}#/party/${state.code}`;
     const seg = (label, field, opts) => h('div.setting',
@@ -613,10 +772,11 @@ function runClient(app, conn, me, code) {
       // We'd already locked in before reconnecting: go straight to waiting.
       const v = myLock.verdict;
       myLock = null;
-      chipsBox = h('div', { style: { marginTop: '14px' } }, playerChips());
+      chipsBox = raceBox();
       myResult = { ...v.entry, corrected: v.corrected, via: v.via };
-      mount(resultView({ result: myResult, input: '', hud: header(`Round ${state.round + 1}/${state.total}`), celebrate: false,
-        extra: h('div', { style: { marginTop: '18px' } }, h('div.muted', { style: { fontSize: '.9rem', marginBottom: '10px' } }, h('span.waiting-dots', 'Locked in! Waiting for the others')), chipsBox) }).el);
+      mount(resultView({ result: myResult, input: '', hud: header(`Round ${state.round + 1}/${state.total}`), celebrate: false, keepMusic: true,
+        extra: h('div.muted', { style: { fontSize: '.9rem', marginTop: '14px' } }, h('span.waiting-dots', 'Locked in! Waiting for the others')) }).el);
+      document.querySelector('#app .screen').append(chipsBox);
       return;
     }
     myLock = null;
@@ -624,7 +784,8 @@ function runClient(app, conn, me, code) {
     const deadline = Date.now() + state.msLeft;
     const roundNo = state.round;
     const hud = header(`Round ${state.round + 1}/${state.total}`);
-    chipsBox = h('div', { style: { marginTop: '14px' } }, playerChips());
+    chipsBox = raceBox();
+    if (state.msLeft > state.seconds * 1000 - 1500) sfx.start();
     roundView = answerView({
       prompt: p,
       duration: state.seconds,
@@ -635,19 +796,30 @@ function runClient(app, conn, me, code) {
       confirm: (text, entry) => ask({ t: 'submit', text, round: roundNo, accept: entry.key }),
       onLock: (res, input) => {
         myResult = { ...res.entry, corrected: res.corrected, via: res.via };
-        const v = resultView({ result: myResult, input, hud: header(`Round ${state.round + 1}/${state.total}`), celebrate: true,
-          extra: h('div', { style: { marginTop: '18px' } }, h('div.muted', { style: { fontSize: '.9rem', marginBottom: '10px' } }, h('span.waiting-dots', 'Locked in! Waiting for the others')), chipsBox) });
+        const v = resultView({ result: myResult, input, hud: header(`Round ${state.round + 1}/${state.total}`), celebrate: true, keepMusic: true,
+          extra: h('div.muted', { style: { fontSize: '.9rem', marginTop: '14px' } }, h('span.waiting-dots', 'Locked in! Waiting for the others')) });
+        v.el.append(chipsBox);
         mount(v.el);
       },
       onTimeout: () => {
-        mount(h('div.screen', hud, h('section.card.center', h('h2', '⏰ Time!'), h('p.muted', 'Tallying the answers…'), chipsBox)));
+        mount(h('div.screen', hud, h('section.card.center', h('h2', '⏰ Time!'), h('p.muted', 'Tallying the answers…')), chipsBox));
       },
     });
-    roundView.el.querySelector('.prompt-card').append(chipsBox);
+    roundView.el.append(chipsBox);
     mount(roundView.el);
   }
 
+  function raceBox() {
+    const box = h('div.race-box', raceBoard({ compact: true }));
+    box.dataset.race = '1';
+    return box;
+  }
+
   function renderReveal() {
+    music.play('reveal');
+    // Did I overtake anyone this round?
+    const before = [...state.players].sort((a, b) => (b.score - b.last) - (a.score - a.last)).findIndex((p) => p.id === myId);
+    const after = ranked().findIndex((p) => p.id === myId);
     const { reveal, answers } = state.reveal;
     const byId = new Map(state.players.map((p) => [p.id, p]));
     const rows = [...answers].sort((a, b) => b.points - a.points || (b.tier || 0) - (a.tier || 0));
@@ -677,15 +849,12 @@ function runClient(app, conn, me, code) {
         h('div.reveal',
           h('div', h('h4', '🔥 Most people say'), h('div.pills', reveal.top.map((x) => h('span.pill.t1', x)))),
           reveal.deep.length ? h('div', h('h4', '💎 Deep cuts'), h('div.pills', reveal.deep.map((x) => h('span.pill.t5', x)))) : null)),
-      h('section.card',
-        h('h3', { style: { marginBottom: '12px' } }, 'Standings'),
-        h('div.scoreboard', ranked().map((p, i) => h('div.sb-row',
-          h('span.sb-rank', i + 1), avatar(p), h('div', { style: { fontWeight: 650 } }, p.name, p.id === myId ? h('span.faint', ' (you)') : ''),
-          h('div.sb-pts', p.score, p.last ? h('small', { style: { color: 'var(--good)' } }, `+${p.last}`) : null))))),
+      raceBoard({ animate: true }),
       h('div', { style: { margin: '16px 0 70px' } }, conn.isHost
         ? h('button.btn.primary.block', { onclick: () => send({ t: 'next' }) }, last ? 'Final results' : 'Next round', nextLbl)
         : h('div.card.center.muted', last ? 'Final results' : 'Next round', nextLbl))));
     if (mine?.tier >= 4) burst(null, [tierInfo(mine.tier).color, '#fff'], 50);
+    if (before >= 0 && after >= 0 && after < before) setTimeout(() => { sfx.overtake(); toast(after === 0 ? '👑 You took the lead!' : `🚀 You moved up to #${after + 1}!`); }, 900);
   }
 
   function renderFinal() {
@@ -700,13 +869,13 @@ function runClient(app, conn, me, code) {
         h('div.eyebrow', 'The brightest star is'),
         h('h2', { style: { fontSize: '2rem', margin: '6px 0 0' } }, h('span.grad-text', r[0]?.name || '—')),
         h('div.podium', place(r[1], 'p2', 2), place(r[0], 'p1', 1), place(r[2], 'p3', 3))),
-      r.length > 3 ? h('section.card', h('div.scoreboard', r.slice(3).map((p, i) => h('div.sb-row',
-        h('span.sb-rank', i + 4), avatar(p), h('div', p.name), h('div.sb-pts', p.score))))) : null,
+      raceBoard(),
       h('div.row', { style: { margin: '16px 0 70px' } },
         conn.isHost
           ? [h('button.btn.primary', { onclick: () => send({ t: 'start' }) }, '↻ Play again'), h('button.btn', { onclick: () => send({ t: 'lobby' }) }, 'Back to lobby')]
           : h('div.card.center.muted', { style: { flex: 1 } }, h('span.waiting-dots', 'Waiting for the host')),
         h('button.btn.ghost', { onclick: () => confirmLeave() }, 'Leave'))));
+    music.play('victory');
     sfx.fanfare();
     confetti(won ? 220 : 120);
   }
