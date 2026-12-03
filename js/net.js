@@ -377,6 +377,88 @@ function localJoin(code, { onMessage, onStatus }) {
   }));
 }
 
+// ------------------------------------------------------ lobby directory ----
+// Public parties are discoverable without a server: a public host also claims
+// one of DIR_SLOTS well-known "listing" ids on the broker. The lobby browser
+// knocks on every slot at once; occupied slots answer with a short lobby card
+// and hang up, empty ones fail fast with "peer-unavailable".
+const DIR_PREFIX = 'longshot-pub-v1-';
+const DIR_SLOTS = 30;
+const DIR_CHANNEL = 'longshot-directory-v1';
+
+/** Host side: advertise a lobby. `getInfo()` is called for every visitor. */
+export async function publishLobby(getInfo) {
+  if (transportKind() === 'local') {
+    const ch = new BroadcastChannel(DIR_CHANNEL);
+    ch.onmessage = ({ data }) => { if (data?.q) ch.postMessage({ a: data.q, info: getInfo() }); };
+    return { close: () => ch.close() };
+  }
+  const Peer = await loadPeer();
+  let peer = null;
+  let closed = false;
+  const order = [...Array(DIR_SLOTS).keys()].sort(() => Math.random() - 0.5);
+  for (const slot of order) {
+    if (closed) break;
+    try {
+      peer = await new Promise((resolve, reject) => {
+        const p = new Peer(DIR_PREFIX + slot, PEER_OPTS);
+        const t = setTimeout(() => { p.destroy(); reject(new Error('timeout')); }, OPEN_TIMEOUT);
+        p.once('open', () => { clearTimeout(t); resolve(p); });
+        p.once('error', (e) => { clearTimeout(t); p.destroy(); reject(e); });
+      });
+      break;
+    } catch (e) {
+      if (e?.type !== 'unavailable-id') throw fail(e); // broker trouble: give up quietly
+    }
+  }
+  if (!peer) throw new Error('The public party list is full right now — your party is still joinable by code.');
+  peer.on('connection', (conn) => {
+    conn.on('open', () => { safeSend(conn, { t: 'lobbyinfo', info: getInfo() }); setTimeout(() => conn.close(), 1500); });
+    conn.on('error', () => {});
+  });
+  peer.on('disconnected', () => { if (!closed) reviveBroker(peer); });
+  peer.on('error', () => {});
+  return { close: () => { closed = true; peer.destroy(); } };
+}
+
+let browser = null; // one broker connection reused while the lobby list is open
+/** Guest side: list public lobbies. Resolves within ~4s with whatever answered. */
+export async function listLobbies() {
+  if (transportKind() === 'local') {
+    const ch = new BroadcastChannel(DIR_CHANNEL);
+    const q = Math.random().toString(36).slice(2);
+    const found = [];
+    ch.onmessage = ({ data }) => { if (data?.a === q && data.info) found.push(data.info); };
+    ch.postMessage({ q });
+    await sleep(350);
+    ch.close();
+    return found;
+  }
+  if (!browser || browser.destroyed || browser.disconnected) { browser?.destroy(); browser = await openPeer(); }
+  const peer = browser;
+  const found = [];
+  const pending = new Map();
+  const onErr = (e) => {
+    if (e.type !== 'peer-unavailable') return;
+    const m = String(e.message || '').match(/longshot-pub-v1-(\d+)/);
+    if (m) pending.get(Number(m[1]))?.();
+  };
+  peer.on('error', onErr);
+  await Promise.all([...Array(DIR_SLOTS).keys()].map((slot) => new Promise((resolve) => {
+    let conn = null;
+    const done = () => { if (!pending.has(slot)) return; pending.delete(slot); clearTimeout(t); try { conn?.close(); } catch { /* ignore */ } resolve(); };
+    pending.set(slot, done);
+    const t = setTimeout(done, 4500);
+    conn = peer.connect(DIR_PREFIX + slot, { reliable: true, serialization: 'json' });
+    conn.on('data', (d) => { if (d?.t === 'lobbyinfo' && d.info) found.push(d.info); done(); });
+    conn.on('error', done);
+    conn.on('close', done);
+  })));
+  peer.off('error', onErr);
+  return found;
+}
+export function stopBrowsing() { browser?.destroy(); browser = null; }
+
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 export const makeCode = () => Array.from({ length: 4 }, () => CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]).join('');
 export const cleanCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);

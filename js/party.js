@@ -3,17 +3,23 @@
 // players give the same answer, both get only half points.
 import { h, mount, toast, copyText, modal, closeModal, GROUP_ICONS, GROUP_NAMES } from './ui.js';
 import { tierInfo, scoreRound, shuffle } from './engine.js';
-import { hostParty, joinParty, makeCode, cleanCode, randomToken, transportKind } from './net.js';
+import { hostParty, joinParty, makeCode, cleanCode, randomToken, transportKind, publishLobby, listLobbies, stopBrowsing } from './net.js';
 import { answerView, resultView } from './round.js';
 import { store, save } from './store.js';
 import { sfx, music } from './audio.js';
 import { burst, confetti } from './fx.js';
+import { track, myAvatar, openProfile, AVATARS, ACH_AVATARS } from './progress.js';
 
 export const COLORS = ['#8b6cff', '#ff7ad9', '#ffd166', '#4be3b0', '#5cc8ff', '#ff8f5c', '#c3f25c', '#ff5c7a', '#b8a6ff', '#7af0ff'];
 const REACTIONS = ['🔥', '😂', '🤯', '👏', '😭', '🌟'];
 const REVEAL_SECONDS = 15;
 const VOTE_SECONDS = 30;
-const DEFAULTS = { rounds: 7, seconds: 25, mix: 'mixed' };
+const LAUNCH_MS = 3500; // "3, 2, 1" before each round opens
+const MAX_PLAYERS = 12;
+const SPEED_BONUS = 10;
+const POWERS = { boost: { icon: '🚀', name: 'Boost', desc: 'Double this round’s points' }, shield: { icon: '🛡️', name: 'Shield', desc: 'Immune to matching penalties' } };
+const DEFAULTS = { rounds: 7, seconds: 25, mix: 'mixed', visibility: 'private', powerups: true, finalDouble: true, speedBonus: true };
+const AVATAR_SET = new Set([...AVATARS.map(([a]) => a), ...Object.values(ACH_AVATARS)]);
 
 let session = null; // active connection; torn down when leaving the party screen
 
@@ -28,7 +34,7 @@ export function leaveParty() {
 // Host logic (authoritative game state)
 // ======================================================================
 class PartyHost {
-  constructor(app, code, transport) {
+  constructor(app, code, transport, init = {}) {
     this.app = app;
     this.code = code;
     this.t = transport;
@@ -39,7 +45,12 @@ class PartyHost {
     this.seq = 0;
     this.votes = new Map(); // target player id -> { voters: Set, endsAt, timer }
     this.banned = new Set(); // rejoin tokens of kicked players
-    this.settings = { ...DEFAULTS };
+    this.settings = { ...DEFAULTS, name: `${String(init.hostName || 'Host').slice(0, 16)}’s Party` };
+    this.applySettings(init.settings);
+    this.lobby = null; // public directory listing, while public
+    this.history = [];
+    this.awards = null;
+    this.used = {}; // pid -> power used this round
     this.phase = 'lobby';
     this.round = 0;
     this.prompts = [];
@@ -50,8 +61,9 @@ class PartyHost {
   }
 
   // -- membership -----------------------------------------------------------
-  join(cid, { secret, name, color }) {
+  join(cid, { secret, name, color, avatar }) {
     name = String(name || 'Player').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Player';
+    avatar = AVATAR_SET.has(avatar) ? avatar : '';
     secret = String(secret || cid).slice(0, 40);
     if (this.banned.has(secret)) {
       this.sendCid(cid, { t: 'kicked', reason: 'You were removed from this party.' });
@@ -73,13 +85,19 @@ class PartyHost {
       const wasAway = !p.connected;
       p.connected = true;
       p.color = color;
+      p.avatar = avatar || p.avatar;
       if (wasAway) this.emitLocal({ t: 'back', name: p.name });
     } else {
+      if ([...this.players.values()].filter((x) => x.connected).length >= MAX_PLAYERS) {
+        this.sendCid(cid, { t: 'full' });
+        setTimeout(() => this.t.kick?.(cid), 300);
+        return;
+      }
       pid = cid === 'host' ? 'host' : `p${++this.seq}`;
       const taken = new Set([...this.players.values()].map((x) => x.name.toLowerCase()));
       let n = name, k = 2;
       while (taken.has(n.toLowerCase())) n = `${name.slice(0, 13)} ${k++}`;
-      p = { id: pid, name: n, color, score: 0, last: 0, connected: true, host: cid === 'host' };
+      p = { id: pid, name: n, color, avatar, score: 0, last: 0, connected: true, host: cid === 'host', powers: { boost: 1, shield: 1 } };
       this.players.set(pid, p);
       this.secrets.set(secret, pid);
       if (cid !== 'host') { this.emitLocal({ t: 'joined', name: n }); sfx.join(); }
@@ -139,6 +157,7 @@ class PartyHost {
     switch (msg.t) {
       case 'submit': this.submit(pid, msg); break;
       case 'bye': this.leave(pid); break;
+      case 'power': this.usePower(pid, String(msg.kind)); break;
       case 'votekick': this.voteKick(pid, String(msg.target)); break;
       case 'unvote': { const v = this.votes.get(String(msg.target)); if (v) { v.voters.delete(pid); if (!v.voters.size) this.endVote(String(msg.target)); else this.push(); } break; }
       case 'react':
@@ -206,8 +225,56 @@ class PartyHost {
   }
 
   applySettings(next = {}) {
-    const ok = { rounds: [5, 7, 10, 15], seconds: [15, 25, 40, 60], mix: ['mixed', 'categories', 'words'] };
+    if (!next || typeof next !== 'object') return;
+    const ok = { rounds: [5, 7, 10, 15], seconds: [15, 25, 40, 60], mix: ['mixed', 'categories', 'words'], visibility: ['private', 'public'], powerups: [true, false], finalDouble: [true, false], speedBonus: [true, false] };
     for (const [k, allowed] of Object.entries(ok)) if (allowed.includes(next[k])) this.settings[k] = next[k];
+    if (typeof next.name === 'string') {
+      const n = next.name.replace(/\s+/g, ' ').trim().slice(0, 32);
+      if (n) this.settings.name = n;
+    }
+    this.syncLobby?.();
+  }
+
+  // -- public lobby directory ----------------------------------------------
+  lobbyInfo() {
+    const host = this.players.get('host');
+    return {
+      code: this.code, name: this.settings.name, host: host?.name || '', avatar: host?.avatar || '',
+      players: [...this.players.values()].filter((p) => p.connected).length, max: MAX_PLAYERS,
+      phase: this.phase, round: this.round + 1, total: this.prompts.length || this.settings.rounds,
+    };
+  }
+
+  syncLobby() {
+    if (this.dead || !this.t) return;
+    const want = this.settings.visibility === 'public';
+    if (want && !this.lobby && !this.publishing) {
+      this.publishing = true;
+      publishLobby(() => this.lobbyInfo()).then((l) => {
+        this.publishing = false;
+        if (this.dead || this.settings.visibility !== 'public') return l.close();
+        this.lobby = l;
+      }).catch((e) => {
+        this.publishing = false;
+        this.settings.visibility = 'private';
+        this.emitLocal({ t: 'sys', text: `🌍 ${e.message || 'Couldn’t list your party publicly'}`, sound: 'error' });
+        this.push();
+      });
+    } else if (!want && this.lobby) {
+      this.lobby.close();
+      this.lobby = null;
+    }
+  }
+
+  // -- power-ups --------------------------------------------------------------
+  usePower(pid, kind) {
+    const p = this.players.get(pid);
+    if (!p || !POWERS[kind] || !this.settings.powerups || this.phase !== 'round') return;
+    if (this.used[pid] || this.answers[pid] || !(p.powers?.[kind] > 0)) return;
+    p.powers[kind]--;
+    this.used[pid] = kind;
+    this.broadcast({ t: 'sys', text: `${POWERS[kind].icon} ${p.name} fired a ${POWERS[kind].name}!`, sound: 'power' });
+    this.push();
   }
 
   // -- game flow ------------------------------------------------------------
@@ -226,7 +293,9 @@ class PartyHost {
     this.prompts = pool.slice(0, rounds);
     this.round = 0;
     for (const [id, p] of this.players) if (!p.connected) this.forget(id);
-    for (const p of this.players.values()) { p.score = 0; p.last = 0; }
+    for (const p of this.players.values()) { p.score = 0; p.last = 0; p.powers = { boost: 1, shield: 1 }; }
+    this.history = [];
+    this.awards = null;
     this.beginRound();
   }
 
@@ -235,7 +304,9 @@ class PartyHost {
     this.phase = 'round';
     this.answers = {};
     this.revealData = null;
-    this.endsAt = Date.now() + this.settings.seconds * 1000 + 400;
+    this.used = {};
+    this.startAt = Date.now() + LAUNCH_MS;
+    this.endsAt = this.startAt + this.settings.seconds * 1000 + 400;
     this.timer = setTimeout(() => this.endRound(), this.endsAt - Date.now() + 250);
     this.push();
   }
@@ -243,6 +314,7 @@ class PartyHost {
   submit(pid, msg) {
     const reply = (m) => this.send(pid, { t: 'verdict', req: msg.req, ...m });
     if (this.phase !== 'round' || msg.round !== this.round) return reply({ ok: false, reason: 'error', hint: 'That round is over.' });
+    if (Date.now() < this.startAt - 250) return reply({ ok: false, reason: 'error', hint: 'Not yet — wait for liftoff!' });
     const prev = this.answers[pid];
     if (prev) return reply(prev.req === msg.req ? prev.verdict : { ok: false, reason: 'error', hint: 'You already locked in.' });
     const promptId = this.prompts[this.round];
@@ -257,7 +329,7 @@ class PartyHost {
       if (!entry) return reply({ ok: false, reason: 'error', hint: 'That suggestion expired — try again.' });
     }
     const verdict = { ok: true, entry, corrected: r.corrected, via: r.via, points: tierInfo(entry.tier).points };
-    this.answers[pid] = { key: entry.key, display: entry.display, tier: entry.tier, corrected: !!r.corrected, input: text, req: msg.req, verdict };
+    this.answers[pid] = { key: entry.key, display: entry.display, tier: entry.tier, corrected: !!r.corrected, input: text, req: msg.req, verdict, at: Date.now() - this.startAt };
     reply(verdict);
     this.push();
     this.maybeEndEarly();
@@ -280,10 +352,30 @@ class PartyHost {
       all[p.id] = a ? { key: a.key, display: a.display, tier: a.tier, corrected: a.corrected } : null;
     }
     const scored = scoreRound(all);
-    for (const p of this.players.values()) { p.last = scored[p.id]?.points || 0; p.score += p.last; }
+    const final = this.settings.finalDouble && this.round === this.prompts.length - 1 && this.prompts.length > 1;
+    // First valid lock-in of the round earns a speed bonus.
+    let first = null;
+    if (this.settings.speedBonus) for (const [pid, a] of Object.entries(this.answers)) if (this.players.has(pid) && (!first || a.at < this.answers[first].at)) first = pid;
+    const rows = [...this.players.values()].map((p) => {
+      const sc = scored[p.id] || {};
+      const a = this.answers[p.id];
+      const power = this.used[p.id] || null;
+      let pts = sc.points || 0;
+      const shielded = power === 'shield' && sc.shared > 0;
+      if (shielded) pts = sc.base;
+      if (power === 'boost') pts *= 2;
+      if (final) pts *= 2;
+      const fast = first === p.id && pts > 0;
+      if (fast) pts += SPEED_BONUS;
+      p.last = pts;
+      p.score += pts;
+      return { pid: p.id, ...sc, points: pts, power, shielded, fast, final, at: a ? a.at : null };
+    });
+    this.history.push({ round: this.round, prompt: this.app.bank.prompt(this.prompts[this.round])?.prompt, rows });
     const promptId = this.prompts[this.round];
     this.revealData = {
-      answers: [...this.players.values()].map((p) => ({ pid: p.id, ...(scored[p.id] || {}), points: scored[p.id]?.points || 0 })),
+      final,
+      answers: rows,
       reveal: this.app.bank.reveal(promptId),
     };
     this.phase = 'reveal';
@@ -296,11 +388,40 @@ class PartyHost {
     clearTimeout(this.timer);
     if (this.round + 1 >= this.prompts.length) {
       this.phase = 'final';
+      this.awards = this.computeAwards();
       this.push();
       return;
     }
     this.round++;
     this.beginRound();
+  }
+
+  /** End-of-game superlatives, computed from the round history. */
+  computeAwards() {
+    const name = (pid) => this.players.get(pid)?.name;
+    const out = [];
+    const all = this.history.flatMap((h) => h.rows.map((r) => ({ ...r, prompt: h.prompt }))).filter((r) => name(r.pid));
+    const rare = all.filter((r) => r.tier >= 2).sort((a, b) => b.tier - a.tier || (a.at ?? 1e9) - (b.at ?? 1e9))[0];
+    if (rare) out.push({ icon: '💎', title: 'Rarest Find', pid: rare.pid, text: `“${rare.display}” — ${tierInfo(rare.tier).name}` });
+    const speed = new Map();
+    for (const r of all) if (r.at != null && r.tier) { const s = speed.get(r.pid) || []; s.push(r.at); speed.set(r.pid, s); }
+    const fastest = [...speed].filter(([, v]) => v.length >= 2).map(([pid, v]) => [pid, v.reduce((a, b) => a + b, 0) / v.length]).sort((a, b) => a[1] - b[1])[0];
+    if (fastest) out.push({ icon: '⚡', title: 'Speed Demon', pid: fastest[0], text: `Locked in after ${(fastest[1] / 1000).toFixed(1)}s on average` });
+    const best = all.filter((r) => r.points > 0).sort((a, b) => b.points - a.points)[0];
+    if (best) out.push({ icon: '🔥', title: 'Big Bang', pid: best.pid, text: `+${best.points} in one round` });
+    const melds = new Map();
+    for (const r of all) if (r.shared > 0) melds.set(r.pid, (melds.get(r.pid) || 0) + 1);
+    const meld = [...melds].sort((a, b) => b[1] - a[1])[0];
+    if (meld) out.push({ icon: '🧠', title: 'Mind Meld', pid: meld[0], text: `Matched someone ${meld[1]} time${meld[1] > 1 ? 's' : ''}` });
+    const uniq = new Map();
+    for (const r of all) if (r.tier && !r.shared) uniq.set(r.pid, (uniq.get(r.pid) || 0) + 1);
+    const lone = [...uniq].sort((a, b) => b[1] - a[1])[0];
+    if (lone && lone[1] >= 3) out.push({ icon: '🌌', title: 'Lone Wolf', pid: lone[0], text: `${lone[1]} answers nobody else thought of` });
+    const misses = new Map();
+    for (const r of all) if (!r.tier) misses.set(r.pid, (misses.get(r.pid) || 0) + 1);
+    const lost = [...misses].sort((a, b) => b[1] - a[1])[0];
+    if (lost && lost[1] >= 2) out.push({ icon: '🛸', title: 'Lost in Space', pid: lost[0], text: `${lost[1]} rounds without an answer` });
+    return out;
   }
 
   snapshot() {
@@ -314,10 +435,13 @@ class PartyHost {
       total: this.prompts.length || this.settings.rounds,
       prompt: p && this.phase !== 'lobby' ? { id: p.id, prompt: p.prompt, group: p.group } : null,
       msLeft: this.phase === 'round' ? this.endsAt - Date.now() : this.phase === 'reveal' ? this.autoAt - Date.now() : 0,
+      startsIn: this.phase === 'round' ? this.startAt - Date.now() : 0,
+      finalRound: this.settings.finalDouble && this.round === this.prompts.length - 1 && this.prompts.length > 1,
+      awards: this.phase === 'final' ? this.awards : null,
       seconds: this.settings.seconds,
       players: [...this.players.values()].map((pl) => ({
-        id: pl.id, name: pl.name, color: pl.color, score: pl.score, last: pl.last, connected: pl.connected, host: pl.host,
-        locked: !!this.answers[pl.id],
+        id: pl.id, name: pl.name, color: pl.color, avatar: pl.avatar, score: pl.score, last: pl.last, connected: pl.connected, host: pl.host,
+        locked: !!this.answers[pl.id], powers: pl.powers, power: this.phase === 'round' || this.phase === 'reveal' ? this.used[pl.id] || null : null,
       })),
       reveal: this.phase === 'reveal' || this.phase === 'final' ? this.revealData : null,
       votes: [...this.votes].map(([target, v]) => ({ target, voters: [...v.voters], needed: this.needed(target), msLeft: v.endsAt - Date.now() })),
@@ -330,6 +454,9 @@ class PartyHost {
   sendCid(cid, msg) { if (cid === 'host') this.emitLocal(msg); else this.t.send(cid, msg); }
   emitLocal(msg) { for (const fn of this.localListeners) fn(msg); }
   destroy() {
+    this.dead = true;
+    this.lobby?.close();
+    this.lobby = null;
     clearTimeout(this.timer);
     for (const v of this.votes.values()) clearTimeout(v.timer);
     this.t.broadcast({ t: 'end' });
@@ -345,7 +472,10 @@ export function partyHome(app, presetCode = '') {
   leaveParty();
   const prof = store.profile;
   let color = Number(prof.color) || 0;
+  let visibility = 'public';
   const name = h('input.field', { value: prof.name || '', placeholder: 'Your name', maxlength: 16, autocomplete: 'nickname', 'aria-label': 'Your name' });
+  const lobbyName = h('input.field', { placeholder: `${prof.name || 'My'}’s Party`, maxlength: 32, 'aria-label': 'Party name' });
+  name.addEventListener('input', () => { lobbyName.placeholder = `${name.value.trim() || 'My'}’s Party`; });
   const code = h('input.field', {
     value: presetCode, placeholder: 'CODE', maxlength: 4, autocapitalize: 'characters', 'aria-label': 'Party code',
     style: { textAlign: 'center', letterSpacing: '.3em', fontFamily: 'var(--display)', fontWeight: 700, fontSize: '1.4rem', textTransform: 'uppercase' },
@@ -355,11 +485,18 @@ export function partyHome(app, presetCode = '') {
     type: 'button', 'aria-label': `Color ${i + 1}`, class: i === color ? 'on' : '', style: { background: c },
     onclick: (e) => { color = i; swatches.querySelectorAll('.swatch').forEach((s) => s.classList.remove('on')); e.currentTarget.classList.add('on'); sfx.click(); },
   })));
+  const visSeg = h('div.seg.vis-seg', { role: 'group', 'aria-label': 'Who can join' },
+    [['public', '🌍 Public'], ['private', '🔒 Private']].map(([v, txt]) => h('button', {
+      type: 'button', class: v === visibility ? 'on' : '',
+      onclick: (e) => { visibility = v; visSeg.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); visHint.textContent = hintFor(v); sfx.click(); },
+    }, txt)));
+  const hintFor = (v) => (v === 'public' ? 'Listed in Open Parties — anyone can hop in.' : 'Hidden — only people with your code can join.');
+  const visHint = h('small.faint.vis-hint', hintFor(visibility));
   const status = h('div.answer-help');
   const remember = () => {
     const n = name.value.trim();
     if (!n) { status.className = 'answer-help err'; status.textContent = 'Pick a name first ✦'; name.focus(); return null; }
-    store.profile = { name: n, color };
+    store.profile = { ...store.profile, name: n, color };
     save();
     return { name: n, color };
   };
@@ -370,47 +507,119 @@ export function partyHome(app, presetCode = '') {
     if (msg) status.append(h('span.waiting-dots', msg));
   };
   const fail = (err) => { busy(false); status.className = 'answer-help err'; status.textContent = err.message || String(err); sfx.error(); };
+  const join = async (c) => {
+    const me = remember(); if (!me) return;
+    busy(true, 'Connecting');
+    try { browsing = false; stopBrowsing(); await startJoining(app, me, c); } catch (e) { browsing = true; fail(e); }
+  };
 
   const hostBtn = h('button.btn.primary.block', {
     onclick: async () => {
       const me = remember(); if (!me) return;
-      busy(true, 'Opening your party');
+      busy(true, visibility === 'public' ? 'Launching your public party' : 'Opening your party');
       try {
+        browsing = false;
+        stopBrowsing();
         await app.ensureDict();
-        await startHosting(app, me);
-      } catch (e) { fail(e); }
+        await startHosting(app, { ...me, lobby: { visibility, name: lobbyName.value.trim() || undefined } });
+      } catch (e) { browsing = true; fail(e); }
     },
   }, '✦ Host a party');
-  const joinBtn = h('button.btn.block', {
-    onclick: async () => {
-      const me = remember(); if (!me) return;
+  const joinBtn = h('button.btn', {
+    onclick: () => {
       const c = cleanCode(code.value);
       if (c.length !== 4) { status.className = 'answer-help err'; status.textContent = 'Party codes are 4 letters.'; code.focus(); return; }
-      busy(true, 'Connecting');
-      try { await startJoining(app, me, c); } catch (e) { fail(e); }
+      join(c);
     },
   }, 'Join');
   code.addEventListener('keydown', (e) => { if (e.key === 'Enter') joinBtn.click(); });
 
-  mount(h('div.screen',
+  // ---- Open parties: every public lobby, live ----
+  let browsing = true;
+  const list = h('div.lobby-list', h('div.lobby-empty', h('span.spin'), 'Scanning the galaxy…'));
+  const refreshBtn = h('button.btn.ghost.small', { type: 'button', 'aria-label': 'Refresh open parties', onclick: () => scan(true) }, '↻');
+  const countChip = h('span.chip.live-chip', h('i'), 'live');
+  let scanning = false;
+  let timer = null;
+  async function scan(manual = false) {
+    if (scanning || !browsing) return;
+    scanning = true;
+    refreshBtn.classList.add('spinning');
+    let lobbies = [];
+    try { lobbies = await listLobbies(); } catch { lobbies = null; }
+    scanning = false;
+    refreshBtn.classList.remove('spinning');
+    if (!browsing || !document.body.contains(list)) { browsing = false; return; }
+    if (manual) sfx.click();
+    if (lobbies === null) {
+      list.replaceChildren(h('div.lobby-empty', '📡', h('b', 'Can’t reach the party network'), h('small', 'Check your connection — you can still join with a code.')));
+    } else if (!lobbies.length) {
+      list.replaceChildren(h('div.lobby-empty', h('span.big', '🔭'), h('b', 'No open parties right now'), h('small', 'Host a public party and it shows up here for everyone.')));
+    } else {
+      lobbies.sort((x, y) => (x.phase === 'lobby' ? 0 : 1) - (y.phase === 'lobby' ? 0 : 1) || y.players - x.players);
+      list.replaceChildren(...lobbies.map((l) => {
+        const full = l.players >= l.max;
+        const live = l.phase !== 'lobby';
+        return h('button.lobby-item', {
+          type: 'button', disabled: full, class: live ? 'live' : '',
+          onclick: () => { code.value = l.code; join(l.code); },
+        },
+          h('span.lobby-av', l.avatar || '🪐'),
+          h('span.lobby-main',
+            h('b', String(l.name || 'Star Party').slice(0, 32)),
+            h('small', `hosted by ${String(l.host || '?').slice(0, 16)} · ${live ? (l.phase === 'final' ? 'wrapping up' : `round ${l.round}/${l.total}`) : 'in lobby'}`)),
+          h('span.lobby-count', { class: full ? 'full' : '' }, `${l.players}/${l.max}`),
+          h('span.lobby-go', full ? 'Full' : live ? 'Join ▸' : 'Join'));
+      }));
+    }
+    countChip.lastChild.textContent = lobbies?.length ? `${lobbies.length} live` : 'live';
+    clearTimeout(timer);
+    timer = setTimeout(() => scan(), 8000);
+  }
+
+  document.body.classList.add('wide');
+  mount(h('div.screen.party-home',
     h('button.btn.ghost.small.back', { onclick: () => app.go('home') }, '← Home'),
-    h('section.card.center',
-      h('div', { style: { fontSize: '3rem' } }, '🎉'),
+    h('section.card.center.party-hero',
+      h('div.party-hero-ico', '🎉'),
       h('h2', { style: { fontSize: '1.9rem' } }, 'Star ', h('span.grad-text', 'Party')),
-      h('p.muted', { style: { maxWidth: '36ch', margin: '10px auto 0' } }, 'Play live with friends. Everyone answers the same prompt — rare answers score big, and matching someone else’s answer splits the points.')),
-    h('section.card',
-      h('label.lbl', 'Your name'), name,
-      h('div.spacer'),
-      h('label.lbl', 'Your color'), swatches,
-      h('div.spacer'), h('div.spacer'),
-      hostBtn,
-      h('div.row', { style: { margin: '18px 0 10px' } }, h('span.faint', { style: { flex: 1, textAlign: 'center', fontSize: '.85rem' } }, '— or join a friend —')),
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px' } }, code, joinBtn),
-      status),
-    h('p.center.faint', { style: { fontSize: '.82rem', marginTop: '18px' } }, 'Connections are peer-to-peer in your browser. No accounts, no servers storing your games.')));
+      h('p.muted', { style: { maxWidth: '46ch', margin: '10px auto 0' } }, 'Play live with up to 12 friends. Everyone answers the same prompt — rare answers score big, matching someone splits the points, and power-ups can flip the whole race.')),
+    h('div.party-cols',
+      h('div.party-col',
+        h('section.card',
+          h('div.row', { style: { gap: '12px', alignItems: 'flex-end' } },
+            h('button.avatar-btn', { type: 'button', title: 'Change avatar', 'aria-label': 'Change avatar', onclick: () => openProfile(() => { avatarBtnIco.textContent = myAvatar(); }) }, (avatarBtnIco = h('span', myAvatar()))),
+            h('div', { style: { flex: 1 } }, h('label.lbl', 'Your name'), name)),
+          h('div.spacer'),
+          h('label.lbl', 'Your color'), swatches),
+        h('section.card.host-card',
+          h('h3', '🚀 Host'),
+          h('label.lbl', { style: { marginTop: '10px' } }, 'Party name'), lobbyName,
+          h('div.spacer'),
+          h('label.lbl', 'Who can join'), visSeg, visHint,
+          h('div.spacer'), h('div.spacer'),
+          hostBtn),
+        h('section.card',
+          h('h3', '🔑 Join with a code'),
+          h('div', { style: { display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px', marginTop: '12px' } }, code, joinBtn),
+          status)),
+      h('aside.card.lobby-panel',
+        h('div.row', { style: { justifyContent: 'space-between', marginBottom: '12px' } },
+          h('h3', '🌍 Open parties'),
+          h('div.row', { style: { gap: '6px' } }, countChip, refreshBtn)),
+        list,
+        h('small.faint.lobby-foot', 'Public parties appear here automatically. Private ones stay hidden.'))),
+    h('p.center.faint', { style: { fontSize: '.82rem', marginTop: '18px' } }, 'Up to 12 players per party · no sign-up needed')));
+  // Leaving this screen stops the scan.
+  const stopObs = new MutationObserver(() => {
+    if (!document.body.contains(list)) { browsing = false; clearTimeout(timer); stopBrowsing(); document.body.classList.remove('wide'); stopObs.disconnect(); }
+  });
+  stopObs.observe(document.getElementById('app') || document.body, { childList: true });
+  scan();
   (presetCode ? name.value ? joinBtn : name : name).focus();
   if (presetCode && name.value) setTimeout(() => joinBtn.click(), 150);
 }
+let avatarBtnIco = null;
 
 async function startHosting(app, me) {
   let lastErr;
@@ -425,7 +634,7 @@ async function startHosting(app, me) {
         onLeave: (cid) => host?.dropConn(cid),
         onError: (m) => toast(m),
       });
-      host = new PartyHost(app, code, transport);
+      host = new PartyHost(app, code, transport, { hostName: me.name, settings: me.lobby });
       if (transportKind() === 'local') window.__partyHost = host; // test hook
       for (const [cid, msg] of early) host.handle(cid, msg);
       const conn = {
@@ -435,7 +644,7 @@ async function startHosting(app, me) {
         onStatus: () => {},
         close: () => host.destroy(),
       };
-      runClient(app, conn, { ...me, secret: 'host' }, code);
+      runClient(app, conn, { name: me.name, color: me.color, secret: 'host' }, code);
       return;
     } catch (e) {
       lastErr = e;
@@ -480,6 +689,10 @@ function runClient(app, conn, me, code) {
   let myResult = null;
   let roundView = null;
   let chipsBox = null;
+  let powerBox = null;
+  let lobbyStale = false;
+  let nameTimer = null;
+  let tracked = false; // this game already counted toward XP
   let tick = null;
 
   let myId = conn.isHost ? 'host' : null;
@@ -523,7 +736,7 @@ function runClient(app, conn, me, code) {
 
   const send = (msg) => conn.send(msg);
   const meP = () => state?.players.find((p) => p.id === myId);
-  const hello = () => send({ t: 'hello', secret: me.secret, name: me.name, color: me.color });
+  const hello = () => send({ t: 'hello', secret: me.secret, name: me.name, color: me.color, avatar: myAvatar() });
 
   const showBanner = (kind) => {
     banner?.remove();
@@ -588,6 +801,7 @@ function runClient(app, conn, me, code) {
     else if (msg.t === 'away') toast(`📡 ${msg.name} lost connection — holding their seat`);
     else if (msg.t === 'back') toast(`✦ ${msg.name} is back`);
     else if (msg.t === 'end' && !conn.isHost) ended('The party ended', 'The host closed the party.', false);
+    else if (msg.t === 'full') ended('This party is full', `Star Parties hold up to ${MAX_PLAYERS} players. Try another one or host your own!`, false, '🚀');
     else if (msg.t === 'kicked') { sfx.kick(); ended('You were removed', msg.reason || 'You were removed from the party.', false, '🚫'); }
     else if (msg.t === 'vote') {
       sfx.vote();
@@ -597,8 +811,8 @@ function runClient(app, conn, me, code) {
   });
 
   // -- helpers --------------------------------------------------------------
-  const avatar = (p, size) => h('span.avatar', { style: { background: COLORS[p.color], color: COLORS[p.color], ...(size ? { width: size, height: size } : {}) } },
-    h('span', { style: { color: '#0b0d1c' } }, p.name[0]?.toUpperCase() || '?'));
+  const avatar = (p, size) => h('span.avatar', { class: p.avatar ? 'emoji' : '', style: { '--pc': COLORS[p.color], background: p.avatar ? `color-mix(in srgb, ${COLORS[p.color]} 28%, #12152c)` : COLORS[p.color], ...(size ? { width: size, height: size, fontSize: `calc(${size} * .55)` } : {}) } },
+    h('span', { style: { color: '#0b0d1c' } }, p.avatar || p.name[0]?.toUpperCase() || '?'));
   const ranked = () => [...state.players].sort((a, b) => b.score - a.score);
   const header = (title, right) => h('div.hud',
     h('div.row', { style: { gap: '8px' } }, h('span.chip', `Party ${state.code}`), h('span.chip', title)),
@@ -675,7 +889,9 @@ function runClient(app, conn, me, code) {
       const row = h('div.lane', { class: `${p.id === myId ? 'me' : ''} ${p.connected ? '' : 'off'} ${i === 0 && lead > 0 ? 'leader' : ''}`, style: { '--pc': COLORS[p.color] } },
         h('div.lane-info',
           h('span.lane-rank', i + 1),
+          p.avatar ? h('span.lane-av', p.avatar) : null,
           h('span.lane-name', p.name, p.id === myId ? h('small', ' you') : ''),
+          p.power ? h('span.lane-power', { title: POWERS[p.power].name }, POWERS[p.power].icon) : null,
           state.phase === 'round' ? h('span.lane-status', !p.connected ? '📡' : p.locked ? '✓ locked' : h('span.waiting-dots', '')) : null,
           h('span.lane-gap', { class: i === 0 ? 'lead' : '' }, gap),
           h('span.lane-score', p.score, animate && p.last ? h('small.lane-plus', `+${p.last}`) : null)),
@@ -700,7 +916,12 @@ function runClient(app, conn, me, code) {
     if (same) {
       // Only refresh the live parts so typed text and animations survive.
       if (chipsBox) chipsBox.replaceChildren(chipsBox.dataset.race ? raceBoard({ compact: true }) : playerChips());
-      if (state.phase === 'lobby') renderLobby();
+      if (powerBox) powerBox.replaceChildren(...powerButtons());
+      if (state.phase === 'lobby') {
+        // Don't yank the party-name box out from under the host while typing.
+        if (document.activeElement?.dataset?.keep) lobbyStale = true;
+        else renderLobby();
+      }
       return;
     }
     rendered = key;
@@ -708,6 +929,7 @@ function runClient(app, conn, me, code) {
     roundView?.destroy?.();
     roundView = null;
     chipsBox = null;
+    powerBox = null;
     if (state.phase === 'lobby') renderLobby();
     else if (state.phase === 'round') renderRound();
     else if (state.phase === 'reveal') renderReveal();
@@ -716,19 +938,31 @@ function runClient(app, conn, me, code) {
 
   function renderLobby() {
     music.play('lobby');
+    lobbyStale = false;
     const s = state.settings;
     const link = `${location.origin}${location.pathname}#/party/${state.code}`;
-    const seg = (label, field, opts) => h('div.setting',
-      h('span', label),
+    const seg = (label, field, opts, hint) => h('div.setting',
+      h('span', label, hint ? h('small.faint', { style: { display: 'block', fontSize: '.75rem', fontWeight: 400 } }, hint) : null),
       h('div.seg', { 'aria-disabled': conn.isHost ? 'false' : 'true', role: 'group', 'aria-label': label },
-        opts.map(([v, txt]) => h('button', { class: s[field] === v ? 'on' : '', onclick: () => send({ t: 'settings', settings: { [field]: v } }) }, txt))));
+        opts.map(([v, txt]) => h('button', { class: s[field] === v ? 'on' : '', onclick: () => { sfx.click(); send({ t: 'settings', settings: { [field]: v } }); } }, txt))));
+    const onOff = [[true, 'On'], [false, 'Off']];
     const n = state.players.filter((p) => p.connected).length;
+    const nameBox = conn.isHost ? h('input.field.lobby-name-input', {
+      value: s.name, maxlength: 32, 'aria-label': 'Party name', 'data-keep': '1',
+      oninput: (e) => { clearTimeout(nameTimer); const v = e.target.value; nameTimer = setTimeout(() => send({ t: 'settings', settings: { name: v } }), 450); },
+      onblur: (e) => { clearTimeout(nameTimer); send({ t: 'settings', settings: { name: e.target.value } }); if (lobbyStale) setTimeout(() => { if (rendered.phase === 'lobby' && session) renderLobby(); }, 0); },
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+    }) : null;
     mount(h('div.screen',
       h('div.row', { style: { justifyContent: 'space-between', marginBottom: '14px' } },
         h('button.btn.ghost.small', { onclick: () => confirmLeave() }, '← Leave'),
-        h('span.chip', `${n} player${n === 1 ? '' : 's'}`)),
-      h('section.card.center',
-        h('div.eyebrow', 'Party code'),
+        h('div.row', { style: { gap: '6px' } },
+          h('span.chip', { class: s.visibility === 'public' ? 'pub' : '' }, s.visibility === 'public' ? '🌍 Public' : '🔒 Private'),
+          h('span.chip', `${n}/${MAX_PLAYERS} players`))),
+      h('section.card.center.lobby-hero',
+        h('div.eyebrow', 'Welcome aboard'),
+        h('h2.lobby-title', s.name),
+        h('div.eyebrow', { style: { marginTop: '14px' } }, 'Party code'),
         h('div.code', state.code),
         h('div.row', { style: { justifyContent: 'center', marginTop: '8px' } },
           h('button.btn.small', { onclick: async () => { if (await copyText(link)) toast('Invite link copied ✦'); } }, '🔗 Copy invite link'),
@@ -736,15 +970,36 @@ function runClient(app, conn, me, code) {
       h('section.card', h('h3', { style: { marginBottom: '12px' } }, 'Players'), (chipsBox = h('div', playerChips()))),
       h('section.card',
         h('h3', { style: { marginBottom: '6px' } }, 'Settings', conn.isHost ? '' : h('span.faint', { style: { fontSize: '.8rem', fontWeight: 500 } }, ' · host decides')),
+        conn.isHost ? h('div.setting.name-setting', h('span', 'Party name'), nameBox) : null,
+        seg('Visibility', 'visibility', [['private', '🔒 Private'], ['public', '🌍 Public']], s.visibility === 'public' ? 'Listed in Open Parties' : 'Code only'),
         seg('Rounds', 'rounds', [[5, '5'], [7, '7'], [10, '10'], [15, '15']]),
         seg('Timer', 'seconds', [[15, '15s'], [25, '25s'], [40, '40s'], [60, '60s']]),
-        seg('Prompts', 'mix', [['mixed', 'Mixed'], ['categories', 'Trivia'], ['words', 'Wordplay']])),
+        seg('Prompts', 'mix', [['mixed', 'Mixed'], ['categories', 'Trivia'], ['words', 'Wordplay']]),
+        seg('Power-ups', 'powerups', onOff, '🚀 Boost ×2 · 🛡️ Shield, once each'),
+        seg('Final round ×2', 'finalDouble', onOff, 'Comebacks are always possible'),
+        seg('Speed bonus', 'speedBonus', onOff, `+${SPEED_BONUS} for the first to lock in`)),
       h('div', { style: { marginTop: '16px' } },
         conn.isHost
-          ? h('button.btn.primary.block', { onclick: () => send({ t: 'start' }) }, n < 2 ? 'Start (solo test) ✦' : `Start with ${n} players ✦`)
-          : h('div.card.center.muted', h('span.waiting-dots', 'Waiting for the host to start')),
+          ? h('button.btn.primary.block.start-btn', { onclick: () => send({ t: 'start' }) }, n < 2 ? 'Launch (solo test) ✦' : `Launch with ${n} players ✦`)
+          : h('div.card.center.muted', h('span.waiting-dots', 'Waiting for the host to launch')),
         conn.isHost ? h('p.host-note', '📡 You’re the host — your browser runs the game. Keep this tab open and your screen on.') : null),
       h('p.center.faint', { style: { fontSize: '.82rem', marginTop: '16px', marginBottom: '60px' } }, 'Rules: rarer answers score more. If two players give the same answer, they both get half.')));
+  }
+
+  // Power-ups: once per game each, fired before you lock in.
+  function powerButtons() {
+    const mine = meP();
+    if (!state.settings.powerups || state.phase !== 'round' || !mine) return [];
+    const used = mine.power;
+    return Object.entries(POWERS).map(([kind, info]) => {
+      const left = mine.powers?.[kind] || 0;
+      const active = used === kind;
+      return h('button.power-btn', {
+        type: 'button', class: `${kind} ${active ? 'active' : ''}`, disabled: !!used || !left || mine.locked,
+        title: info.desc, 'aria-label': `${info.name}: ${info.desc}${left ? '' : ' (used)'}`,
+        onclick: () => { sfx.power(); send({ t: 'power', kind }); },
+      }, h('span.pw-ico', info.icon), h('span.pw-txt', h('b', active ? `${info.name} on!` : info.name), h('small', active ? info.desc : left ? info.desc : 'Used')));
+    });
   }
 
   /** Send a request to the host and wait for its verdict, re-sending through hiccups. */
@@ -768,6 +1023,7 @@ function runClient(app, conn, me, code) {
 
   function renderRound() {
     myResult = null;
+    if (state.round === 0) tracked = false;
     if (myLock && myLock.round === state.round) {
       // We'd already locked in before reconnecting: go straight to waiting.
       const v = myLock.verdict;
@@ -782,14 +1038,17 @@ function runClient(app, conn, me, code) {
     myLock = null;
     const p = state.prompt;
     const deadline = Date.now() + state.msLeft;
+    const startAt = state.startsIn > 0 ? Date.now() + state.startsIn : null;
     const roundNo = state.round;
     const hud = header(`Round ${state.round + 1}/${state.total}`);
     chipsBox = raceBox();
-    if (state.msLeft > state.seconds * 1000 - 1500) sfx.start();
+    if (state.startsIn > 1500) sfx.start();
     roundView = answerView({
       prompt: p,
       duration: state.seconds,
       deadline,
+      startAt,
+      launchLabel: state.finalRound ? '🌟 Final round · double points' : `Round ${state.round + 1} of ${state.total}`,
       hud,
       footNote: h('span.faint', { style: { fontSize: '.85rem' } }, 'Matching someone splits the points!'),
       check: (text) => ask({ t: 'submit', text, round: roundNo }),
@@ -805,6 +1064,11 @@ function runClient(app, conn, me, code) {
         mount(h('div.screen', hud, h('section.card.center', h('h2', '⏰ Time!'), h('p.muted', 'Tallying the answers…')), chipsBox));
       },
     });
+    if (state.settings.powerups) {
+      powerBox = h('div.powerbar', powerButtons());
+      roundView.el.querySelector('.prompt-card').after(powerBox);
+    }
+    if (state.finalRound) roundView.el.querySelector('.prompt-card').classList.add('final-round');
     roundView.el.append(chipsBox);
     mount(roundView.el);
   }
@@ -822,7 +1086,8 @@ function runClient(app, conn, me, code) {
     const after = ranked().findIndex((p) => p.id === myId);
     const { reveal, answers } = state.reveal;
     const byId = new Map(state.players.map((p) => [p.id, p]));
-    const rows = [...answers].sort((a, b) => b.points - a.points || (b.tier || 0) - (a.tier || 0));
+    // Drumroll: lowest score first, the round's winner last.
+    const rows = [...answers].sort((a, b) => a.points - b.points || (a.tier || 0) - (b.tier || 0));
     const nextLbl = h('span');
     const updateCountdown = () => { nextLbl.textContent = ` (${Math.max(0, Math.ceil((autoAt - Date.now()) / 1000))})`; };
     const autoAt = Date.now() + state.msLeft;
@@ -839,10 +1104,18 @@ function runClient(app, conn, me, code) {
           const p = byId.get(a.pid);
           if (!p) return null;
           const t = a.tier ? tierInfo(a.tier) : null;
-          return h('div.sb-row', { style: t ? { borderColor: `color-mix(in srgb, ${t.color} 40%, transparent)` } : null },
+          const tags = [
+            a.shared ? h('span.tag.meld', a.shielded ? `🛡️ matched ${a.shared} — shielded!` : `⚡ same as ${a.shared} other${a.shared > 1 ? 's' : ''} — halved`) : null,
+            a.power === 'boost' ? h('span.tag.boost', '🚀 Boost ×2') : null,
+            a.power === 'shield' && !a.shared ? h('span.tag', '🛡️ Shield (unused)') : null,
+            a.final && a.points ? h('span.tag.final', '🌟 Final ×2') : null,
+            a.fast ? h('span.tag.fast', `⚡ First lock +${SPEED_BONUS}`) : null,
+          ].filter(Boolean);
+          return h('div.sb-row.stagger', { 'data-tier': a.tier || 0, style: t ? { borderColor: `color-mix(in srgb, ${t.color} 40%, transparent)` } : null },
             avatar(p),
             h('div', h('div', { style: { fontWeight: 650 } }, p.name),
-              h('div.sb-ans', a.display ? h('b', a.display) : h('span.faint', 'no answer'), a.shared ? h('span', { style: { color: 'var(--accent-3)' } }, `  ⚡ same as ${a.shared} other${a.shared > 1 ? 's' : ''} — halved`) : '')),
+              h('div.sb-ans', a.display ? h('b', a.display) : h('span.faint', 'no answer')),
+              tags.length ? h('div.tags', tags) : null),
             h('span'),
             h('div.sb-pts', { style: { color: t ? t.color : 'var(--faint)' } }, `+${a.points}`, h('small', t ? t.name : '—')));
         })),
@@ -853,8 +1126,19 @@ function runClient(app, conn, me, code) {
       h('div', { style: { margin: '16px 0 70px' } }, conn.isHost
         ? h('button.btn.primary.block', { onclick: () => send({ t: 'next' }) }, last ? 'Final results' : 'Next round', nextLbl)
         : h('div.card.center.muted', last ? 'Final results' : 'Next round', nextLbl))));
-    if (mine?.tier >= 4) burst(null, [tierInfo(mine.tier).color, '#fff'], 50);
-    if (before >= 0 && after >= 0 && after < before) setTimeout(() => { sfx.overtake(); toast(after === 0 ? '👑 You took the lead!' : `🚀 You moved up to #${after + 1}!`); }, 900);
+    // Reveal the scoreboard one row at a time.
+    const els = [...document.querySelectorAll('.sb-row.stagger')];
+    const gap = Math.min(650, 2600 / Math.max(1, els.length));
+    els.forEach((el, i) => setTimeout(() => {
+      if (!el.isConnected) return;
+      el.classList.add('in');
+      const tier = Number(el.dataset.tier);
+      if (i === els.length - 1 && tier) sfx.tier(tier); else if (tier) sfx.drum(); else sfx.miss();
+    }, 350 + i * gap));
+    if (mine?.shared && !mine.shielded) track('collision');
+    if (mine?.power === 'boost' && mine.tier >= 4) track('boostwin');
+    if (mine?.tier >= 4) setTimeout(() => burst(null, [tierInfo(mine.tier).color, '#fff'], 50), 350 + els.length * gap);
+    if (before >= 0 && after >= 0 && after < before) setTimeout(() => { sfx.overtake(); toast(after === 0 ? '👑 You took the lead!' : `🚀 You moved up to #${after + 1}!`); }, 900 + els.length * gap);
   }
 
   function renderFinal() {
@@ -863,12 +1147,28 @@ function runClient(app, conn, me, code) {
       avatar(p, '46px'), h('div', { style: { fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' } }, p.name),
       h('div.muted', { style: { fontSize: '.85rem' } }, `${p.score} pts`), h('div.block', n)) : h('div');
     const won = r[0]?.id === myId;
+    const byId = new Map(state.players.map((p) => [p.id, p]));
+    const awards = (state.awards || []).filter((a) => byId.has(a.pid));
+    if (!tracked && meP()) {
+      tracked = true;
+      track('party', { score: meP().score, won: won && state.players.length > 1 });
+    }
     mount(h('div.screen',
       header('Final results', h('span')),
       h('section.card.center',
         h('div.eyebrow', 'The brightest star is'),
         h('h2', { style: { fontSize: '2rem', margin: '6px 0 0' } }, h('span.grad-text', r[0]?.name || '—')),
         h('div.podium', place(r[1], 'p2', 2), place(r[0], 'p1', 1), place(r[2], 'p3', 3))),
+      awards.length ? h('section.card.awards-card',
+        h('h3', '🏅 Awards'),
+        h('div.awards', awards.map((a, i) => {
+          const p = byId.get(a.pid);
+          return h('div.award', { class: a.pid === myId ? 'me' : '', style: { '--pc': COLORS[p.color], animationDelay: `${0.6 + i * 0.25}s` } },
+            h('div.award-ico', a.icon),
+            h('div.award-title', a.title),
+            h('div.award-who', avatar(p, '26px'), h('b', p.name)),
+            h('small.award-text', a.text));
+        }))) : null,
       raceBoard(),
       h('div.row', { style: { margin: '16px 0 70px' } },
         conn.isHost

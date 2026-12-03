@@ -313,5 +313,21 @@ export const sfx = {
     osc(1320, t + 0.75, { type: 'square', dur: 0.5, vol: 0.05, filter: { freq: 3500 } });
     noise(t + 0.75, { dur: 0.6, vol: 0.05, type: 'bandpass', freq: 600, to: 5000, q: 1, attack: 0.05 });
   }),
+  achievement: play((t) => {
+    duck(0.25, 1500);
+    [79, 84, 88, 91].forEach((m, i) => osc(mtof(m), t + i * 0.08, { type: 'triangle', dur: 0.5, vol: 0.06 }));
+    [96, 100, 103].forEach((m, i) => osc(mtof(m), t + 0.36 + i * 0.05, { type: 'sine', dur: 0.8, vol: 0.03 }));
+    noise(t + 0.3, { dur: 0.9, vol: 0.03, freq: 6000, attack: 0.1 });
+  }),
+  levelup: play((t) => {
+    duck(0.15, 2200);
+    [60, 64, 67, 72, 76, 79, 84].forEach((m, i) => osc(mtof(m), t + i * 0.06, { type: 'square', dur: 0.25, vol: 0.035, filter: { freq: 3500 } }));
+    [72, 76, 79, 84].forEach((m) => osc(mtof(m), t + 0.5, { type: 'sawtooth', dur: 1.6, vol: 0.022, attack: 0.04, filter: { freq: 2600 } }));
+    osc(mtof(36), t + 0.5, { type: 'sine', dur: 1.2, vol: 0.18, slide: -20 });
+    noise(t + 0.45, { dur: 1.4, vol: 0.05, type: 'bandpass', freq: 800, to: 8000, q: 0.8, attack: 0.05 });
+  }),
+  combo: playArg((t, n) => { const m = 72 + Math.min(12, n * 2); osc(mtof(m), t, { type: 'square', dur: 0.1, vol: 0.04, filter: { freq: 4000 } }); osc(mtof(m + 7), t + 0.06, { type: 'square', dur: 0.16, vol: 0.04, filter: { freq: 4000 } }); }),
+  power: play((t) => { duck(0.3, 900); osc(220, t, { type: 'sawtooth', dur: 0.5, vol: 0.06, slide: 1400, filter: { freq: 3000 } }); noise(t, { dur: 0.5, vol: 0.05, type: 'bandpass', freq: 500, to: 7000, q: 2 }); osc(mtof(84), t + 0.35, { dur: 0.4, vol: 0.05 }); }),
+  drum: play((t) => { for (let i = 0; i < 10; i++) noise(t + i * 0.07, { dur: 0.06, vol: 0.03 + i * 0.006, type: 'bandpass', freq: 300, q: 1 }); osc(mtof(48), t + 0.72, { type: 'sine', dur: 0.4, vol: 0.2, slide: -30 }); }),
   coin: play((t) => { osc(988, t, { type: 'square', dur: 0.07, vol: 0.035, filter: { freq: 3000 } }); osc(1319, t + 0.07, { type: 'square', dur: 0.25, vol: 0.035, filter: { freq: 3000 } }); }),
 };

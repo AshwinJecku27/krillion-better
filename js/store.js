@@ -3,7 +3,10 @@ const KEY = 'longshot:v1';
 
 const blank = () => ({
   settings: { sound: true, music: true, reduceMotion: false, relaxed: false, confirmCorrect: true },
-  profile: { name: '', color: 0 },
+  profile: { name: '', color: 0, avatar: '', xp: 0 },
+  ach: {},       // achievement id -> unlocked timestamp
+  counters: null, // lifetime tallies for achievements
+  blitzBest: 0,
   daily: {},     // dateKey -> { results: [], score, done, startedAt }
   archive: {},   // dateKey -> { results, score, done }
   finds: [],     // brightest answers ever: { answer, prompt, tier, date }

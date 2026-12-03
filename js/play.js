@@ -1,8 +1,9 @@
 // Single-player runs: the Daily Sky, archive replays and practice.
 import { h, mount, toast, copyText, fmtClock, countUp } from './ui.js';
 import { tierInfo, rankFor, MISS_EMOJI, hash32, MAX_PER_PROMPT } from './engine.js';
-import { store, save, recordFind } from './store.js';
-import { puzzleNumber, msUntilNext, todayKey } from './daily.js';
+import { store, save, recordFind, computeStats } from './store.js';
+import { puzzleNumber, msUntilNext, todayKey, addDays } from './daily.js';
+import { track } from './progress.js';
 import { answerView, resultView, progressDots, constellation } from './round.js';
 import { sfx, music } from './audio.js';
 import { confetti } from './fx.js';
@@ -41,6 +42,7 @@ export function playRun(app, { mode, key = null, prompts, title }) {
       rec.score = rec.results.reduce((s, x) => s + x.points, 0);
       delete rec.current;
       if (r && mode === 'daily') recordFind(r.entry.display, prompt.prompt, r.entry.tier, key);
+      if (r) track('answer', { tier: r.entry.tier, key: `${id}:${r.entry.key}`, corrected: r.corrected });
       if (book) save();
       const reveal = app.bank.reveal(id, mulberryFor(`${key || 'p'}|${id}`));
       const last = rec.results.length >= prompts.length;
@@ -72,6 +74,8 @@ export function playRun(app, { mode, key = null, prompts, title }) {
   const finish = () => {
     rec.done = true;
     if (book) save();
+    if (mode === 'daily') track('daily', { score: rec.score, results: rec.results, streak: computeStats(todayKey(), addDays).streak });
+    else track('practice', { score: rec.score });
     mount(summaryView(app, { mode, key, prompts, title, rec, fresh: true }));
   };
 

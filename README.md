@@ -31,6 +31,10 @@ Made a typo? You'll get a **“Did you mean…?”** prompt: press Enter to acce
 
 - **🌍 Daily Sky:** a new set of 7 prompts every day at midnight UTC, identical for every player. It's generated deterministically from the date, so no server is needed, and it avoids repeating recent prompts.
 - **🎉 Star Party (multiplayer):** host a room, share a 4-letter code or invite link, and play live. Everyone answers at once. **If two players give the same answer, both get half points.** It has a lobby with host settings (rounds, timer, prompt mix), a live **🚀 Star Race** leaderboard (every player is a rocket racing toward a planet, with their gap to the leader), round reveals where rockets fly forward, a final podium, emoji reactions and play-again. **Vote kicking:** anyone can start a 30-second vote to remove a player, which passes on a majority of the other players. The host can remove players directly, and removed players can't rejoin. Connections are built to survive real networks: TURN relays for strict NATs and mobile data, heartbeats, automatic reconnects, and seats that keep your score if you refresh or your phone drops Wi-Fi.
+- **🌍 Public & private lobbies:** hosts name their party and choose who can join. Public parties show up live in the **Open Parties** browser next to the host/join form, so anyone can hop in. Private parties are code-only. Up to 12 players.
+- **🚀 Party power-ups & drama:** a 3-2-1 launch before every round, **Boost** (double points) and **Shield** (immune to the matching penalty) once per game, a double-points final round, a +10 speed bonus for the first lock-in, drumroll reveals, emoji avatars and end-of-game awards (Rarest Find, Speed Demon, Big Bang, Mind Meld, Lone Wolf, Lost in Space). Each extra can be toggled in the lobby.
+- **⚡ Blitz:** 60 seconds and endless prompts. Each answer builds a combo multiplier (up to ×3) and skipping breaks it. Your personal best is saved.
+- **🏅 Progression:** XP from every mode, levels with titles, 24 achievements and 25 unlockable avatars, all on a profile card.
 - **📚 Answer bank:** 160+ hand-curated categories with **33,000+ answers ranked into five rarity tiers**, plus a **114,000+ word English dictionary** behind 200+ wordplay prompts (prefixes, suffixes, letter patterns, palindromes and more).
 - **✎ Autocorrect that asks first:** typo-tolerant matching that knows keyboard layouts (fat-finger slips cost less), sound-alike spellings (“fillipeens” → Philippines), doubled letters and swapped letters. It offers up to three suggestions and only counts one after you confirm it (you can turn this off in Settings). It also handles plurals, accents, punctuation, articles, aliases (“USA” → United States), abbreviations (“St.” → Saint) and surname matching for people (“Einstein”).
 - **📅 Archive:** replay every past Daily Sky.
@@ -42,7 +46,7 @@ Made a typo? You'll get a **“Did you mean…?”** prompt: press Enter to acce
 
 ## ✦ Run it locally
 
-It's a static site with no build step and no framework. You only need a local web server, because ES modules don't load from `file://`.
+It's a static site with no framework. In development it runs straight from the source files. You only need a local web server, because ES modules don't load from `file://`.
 
 ```bash
 npm install
@@ -55,6 +59,12 @@ npm start
 Then open http://localhost:8080.
 
 To test multiplayer without a network, open two tabs at `http://localhost:8080/?net=local#/party`. One hosts, the other joins with the code.
+
+For the production build (one minified, bundled script and minified CSS in `_site/`), run:
+
+```bash
+npm run build
+```
 
 ## ✦ Deploy to GitHub Pages
 

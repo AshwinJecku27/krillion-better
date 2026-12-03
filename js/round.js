@@ -132,6 +132,7 @@ export function answerView(opts) {
     const total = opts.duration * 1000;
     const left = opts.deadline - Date.now();
     const frac = Math.max(0, Math.min(1, left / total));
+    if (opts.startAt && Date.now() < opts.startAt) { raf = requestAnimationFrame(tickTimer); bar.style.transform = 'scaleX(1)'; label.textContent = opts.duration; return; }
     bar.style.transform = `scaleX(${frac})`;
     bar.style.backgroundPosition = `${(1 - frac) * 100}% 0`;
     const secs = Math.ceil(left / 1000);
@@ -174,7 +175,31 @@ export function answerView(opts) {
 
   music.play('round');
   music.setTension(0);
-  requestAnimationFrame(() => { input.focus(); tickTimer(); });
+  // Optional "3, 2, 1, GO" launch before answering opens.
+  if (opts.startAt && opts.startAt > Date.now()) {
+    input.disabled = true;
+    go.disabled = true;
+    const num = h('div.launch-num');
+    const overlay = h('div.launch', h('div.launch-label', opts.launchLabel || 'Get ready'), num);
+    el.querySelector('.prompt-card').append(overlay);
+    let shown = null;
+    const tickLaunch = () => {
+      if (done) return;
+      const left = opts.startAt - Date.now();
+      if (left <= 0) {
+        overlay.classList.add('out');
+        setTimeout(() => overlay.remove(), 400);
+        input.disabled = false; go.disabled = false; input.focus();
+        sfx.countdown(0);
+        return;
+      }
+      const n = Math.ceil(left / 1000);
+      if (n !== shown) { shown = n; num.textContent = n; num.classList.remove('pop'); void num.offsetWidth; num.classList.add('pop'); sfx.countdown(n); }
+      setTimeout(tickLaunch, 50);
+    };
+    tickLaunch();
+  }
+  requestAnimationFrame(() => { if (!input.disabled) input.focus(); tickTimer(); });
   return {
     el,
     destroy() { done = true; cancelAnimationFrame(raf); },

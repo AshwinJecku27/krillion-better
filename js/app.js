@@ -5,6 +5,9 @@ import { dailyPrompts, todayKey, puzzleNumber, msUntilNext, addDays, firstKey, P
 import { store, save, resetAll, computeStats } from './store.js';
 import { playRun, DAILY_SECONDS } from './play.js';
 import { partyHome, leaveParty } from './party.js';
+import { playBlitz } from './blitz.js';
+import { transportKind } from './net.js';
+import { profileBadge, openProfile } from './progress.js';
 import { startSky, setReducedMotion, warp } from './fx.js';
 import { sfx, setSound, soundOn, setMusic, music } from './audio.js';
 
@@ -37,13 +40,14 @@ async function route_() {
   // Hyperspace between sections; the game screens pick their own music.
   if (lastRoute !== null && lastRoute !== name) { warp(); sfx.warp(); }
   lastRoute = name;
-  if (!['daily', 'party'].includes(name) && !(name === 'archive' && arg) && !(name === 'practice' && arg)) music.play('menu');
+  if (!['daily', 'party', 'blitz'].includes(name) && !(name === 'archive' && arg) && !(name === 'practice' && arg)) music.play('menu');
   try {
     switch (name) {
       case 'daily': return await startDaily(todayKey());
       case 'archive': return arg ? await startDaily(arg, true) : archiveScreen();
       case 'practice': return arg ? await startPractice(arg.split(',')) : practiceScreen();
       case 'library': return libraryScreen();
+      case 'blitz': loading('Fueling the thrusters…'); return await playBlitz(app);
       case 'party': return partyHome(app, arg || '');
       default: return homeScreen();
     }
@@ -80,6 +84,7 @@ function homeScreen() {
   const bs = app.bank.raw.stats;
 
   mount(h('div.screen',
+    h('div.home-top', profileBadge(() => openProfile(homeScreen))),
     h('div.hero',
       h('div.hero-logo-wrap', h('img.hero-logo', { src: 'assets/logo.svg', alt: '' }), h('span.orbiter'), h('span.orbiter.b')),
       h('h1', h('span.grad-text', 'LONGSHOT')),
@@ -102,6 +107,10 @@ function homeScreen() {
         h('span.ico', '🎉'),
         h('div', h('b', 'Star Party'), h('small', 'Live multiplayer with friends — share a code and play together.')),
         h('span.go', '→')),
+      h('button.mode.blitz', { onclick: () => app.go('blitz') },
+        h('span.ico', '⚡'),
+        h('div', h('b', 'Blitz'), h('small', store.blitzBest ? `60 seconds, endless prompts, combo multipliers · best ${store.blitzBest}` : '60 seconds, endless prompts, combo multipliers.')),
+        h('span.go', '→')),
       h('button.mode', { onclick: () => app.go('practice') }, h('span.ico', '🎯'), h('div', h('b', 'Practice'), h('small', 'Unlimited random prompts or pick a category.'))),
       h('button.mode', { onclick: () => app.go('archive') }, h('span.ico', '📅'), h('div', h('b', 'Archive'), h('small', 'Replay every past Daily Sky.'))),
       h('button.mode', { onclick: () => app.go('library') }, h('span.ico', '📚'), h('div', h('b', 'Library'), h('small', `Browse all ${bs.categories + bs.wordPrompts} prompts.`))),
@@ -114,9 +123,7 @@ function homeScreen() {
 }
 
 const footer = () => h('footer.site',
-  'Longshot is free & open source. ',
-  h('a', { href: 'https://github.com/AshwinJecku27/krillion-better', target: '_blank', rel: 'noopener' }, 'View on GitHub'),
-  h('br'), 'Daily Sky resets at midnight UTC.');
+  `© ${new Date().getUTCFullYear()} Longshot · A new Daily Sky every day at midnight UTC.`);
 
 // ----------------------------------------------------------- daily/archive -
 async function startDaily(key, isArchive = false) {
@@ -366,5 +373,5 @@ boot().catch((e) => {
 });
 
 // Handy for debugging from the console.
-window.longshot = app;
+if (transportKind() === 'local') window.longshot = app; // test hook only
 export default app;
