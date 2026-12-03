@@ -3,7 +3,7 @@
 // players give the same answer, both get only half points.
 import { h, mount, toast, copyText, modal, closeModal, GROUP_ICONS, GROUP_NAMES } from './ui.js';
 import { tierInfo, scoreRound, shuffle } from './engine.js';
-import { hostParty, joinParty, makeCode, cleanCode, randomToken } from './net.js';
+import { hostParty, joinParty, makeCode, cleanCode, randomToken, transportKind } from './net.js';
 import { answerView, resultView } from './round.js';
 import { store, save } from './store.js';
 import { sfx } from './audio.js';
@@ -360,6 +360,7 @@ async function startHosting(app, me) {
         onError: (m) => toast(m),
       });
       host = new PartyHost(app, code, transport);
+      if (transportKind() === 'local') window.__partyHost = host; // test hook
       for (const [cid, msg] of early) host.handle(cid, msg);
       const conn = {
         isHost: true,
@@ -431,12 +432,16 @@ function runClient(app, conn, me, code) {
   // Tell everyone when the host closes the tab, instead of leaving them hanging.
   const onHide = () => { if (conn.isHost) conn.close(); else conn.send({ t: 'bye' }); };
   addEventListener('pagehide', onHide);
+  // The host's tab *is* the server: ask before an accidental refresh/close.
+  const onUnload = (e) => { if (conn.isHost && state?.players.some((p) => !p.host && p.connected)) { e.preventDefault(); e.returnValue = ''; } };
+  addEventListener('beforeunload', onUnload);
 
   session = {
     destroy: () => {
       clearInterval(tick);
       roundView?.destroy?.();
       removeEventListener('pagehide', onHide);
+      removeEventListener('beforeunload', onUnload);
       document.removeEventListener('visibilitychange', onVis);
       wake?.release?.().catch(() => {});
       conn.close();
@@ -588,11 +593,13 @@ function runClient(app, conn, me, code) {
     return new Promise((resolve) => {
       const req = ++reqId;
       let tries = 0;
+      let again = null; // declared first: the host's own verdicts arrive synchronously
       const finish = (v) => { clearInterval(again); pending.delete(req); resolve(v); };
       pending.set(req, finish);
       const fire = () => send({ ...msg, req });
       fire();
-      const again = setInterval(() => {
+      if (!pending.has(req)) return;
+      again = setInterval(() => {
         if (!pending.has(req)) return clearInterval(again);
         if (++tries >= 6) finish({ ok: false, reason: 'error', hint: 'No response from the host — try again.' });
         else fire(); // the host answers duplicates idempotently
