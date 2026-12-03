@@ -91,3 +91,35 @@ test('party collisions halve points', () => {
   assert.equal(out.c.points, tierInfo(4).points);
   assert.equal(out.d.points, 0);
 });
+
+test('autocorrect offers suggestions (confirmed by the player)', () => {
+  const r = bank.check('fruit', 'pinaple');
+  assert.ok(r.ok && r.corrected);
+  assert.equal(r.alternatives[0].display, 'Pineapple');
+  assert.ok(r.alternatives.length <= 3);
+  // Exact answers are never flagged as corrections.
+  assert.equal(bank.check('fruit', 'pineapple').corrected, false);
+  // Short-word swaps, sound-alike spellings and doubled letters.
+  assert.equal(bank.check('animal', 'dgo').entry.display, 'Dog');
+  assert.equal(bank.check('country', 'fillipeens').entry.display, 'Philippines');
+  assert.equal(bank.check('usstate', 'missisipi').entry.display, 'Mississippi');
+  assert.equal(bank.check('fruit', 'bannana').entry.display, 'Banana');
+  // Word prompts only suggest real words that fit the rule.
+  const w = bank.check('w-start-qu', 'qiuet');
+  assert.ok(w.ok && w.corrected && w.alternatives.every((e) => e.key.startsWith('qu')));
+});
+
+test('new categories only join the daily schedule from their start date', () => {
+  const late = bank.categories.filter((c) => c.since);
+  assert.ok(late.length > 0);
+  for (const c of late) {
+    const before = addDays(c.since, -1);
+    for (let i = 0; i < 5; i++) assert.ok(!dailyPrompts(bank, addDays(before, -i)).includes(c.id), `${c.id} leaked into ${before}`);
+  }
+});
+
+test('new categories have answers in every tier', () => {
+  for (const c of bank.categories.filter((x) => x.since)) {
+    c.tiers.forEach((t, i) => assert.ok(t.length > 0, `${c.id} tier ${i + 1} is empty`));
+  }
+});
