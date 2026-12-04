@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url);
 const warn = (...a) => console.warn('  ⚠', ...a);
 
 // Categories where typing just a surname ("Einstein") should be accepted.
-const PEOPLE = new Set(['scientist', 'painter', 'composer', 'uspresident', 'harrypotter', 'starwars', 'superhero']);
+const PEOPLE = new Set(['scientist', 'painter', 'composer', 'uspresident', 'harrypotter', 'starwars', 'superhero', 'actor', 'athlete']);
 
 // ---------------------------------------------------------------- bank ----
 function parseBank() {
@@ -75,6 +75,12 @@ function loadWords() {
         if (!level.has(w) || level.get(w) > lv) level.set(w, lv);
       }
     }
+  }
+  // Real-world frequency: words people actually use a lot get an easier level.
+  for (const line of readFileSync(join(root, 'scripts', 'word-ease.txt'), 'utf8').split(/\r?\n/)) {
+    if (!line || line.startsWith('#')) continue;
+    const [lv, ...ws] = line.split(' ');
+    for (const w of ws) if (level.has(w) && level.get(w) > Number(lv)) level.set(w, Number(lv));
   }
   return level;
 }

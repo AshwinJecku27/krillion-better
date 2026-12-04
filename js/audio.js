@@ -25,14 +25,16 @@ function ac() {
     ctx = new AC();
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
-    master = ctx.createGain(); master.gain.value = 0.9;
+    master = ctx.createGain(); master.gain.value = 1;
     sfxBus = ctx.createGain(); sfxBus.gain.value = 1;
     musicBus = ctx.createGain(); musicBus.gain.value = 0;
     duckBus = ctx.createGain(); duckBus.gain.value = 1;
     musicFilter = ctx.createBiquadFilter(); musicFilter.type = 'lowpass'; musicFilter.frequency.value = 18000;
     musicBus.connect(musicFilter).connect(duckBus).connect(master);
     sfxBus.connect(master);
-    master.connect(comp).connect(ctx.destination);
+    // Make-up gain after the compressor: louder overall without harsh peaks.
+    const out = ctx.createGain(); out.gain.value = 1.4;
+    master.connect(comp).connect(out).connect(ctx.destination);
     // A cheap "space" reverb: a few filtered feedback delays.
     reverbIn = ctx.createGain(); reverbIn.gain.value = 0.35;
     for (const [time, fb] of [[0.23, 0.42], [0.37, 0.36], [0.53, 0.3]]) {

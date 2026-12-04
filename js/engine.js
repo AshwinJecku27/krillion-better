@@ -14,7 +14,7 @@ export const tierInfo = (t) => TIERS[t - 1];
 export const MAX_PER_PROMPT = 100;
 
 // SCOWL size → rarity tier for dictionary-word prompts.
-const LEVEL_TIER = { 10: 1, 20: 2, 35: 3, 40: 4, 50: 4, 55: 5, 60: 5, 70: 5 };
+const LEVEL_TIER = { 10: 1, 20: 2, 35: 2, 40: 3, 50: 3, 55: 4, 60: 4, 70: 5 };
 
 // Words we never *show* in reveals (they are still accepted if typed).
 const HIDE = /(fuck|shit|cunt|nigg|fag|slut|whore|bitch|rape|dick|cock|pussy|twat|wank|spic|kike|chink|retard|tits|porn|anal|anus|penis|vagin|semen|bastard|nazi|jizz|crap|bollock|bugger|piss|dyke|homo|tranny|negro|coon|gook|wetback|paki)/;
@@ -63,16 +63,46 @@ export const MAX_SUGGESTIONS = 3;
  * Find the closest candidates to `s` in `pool` ([key, value, soundKey]).
  * Returns [{ value, score }] best first, deduplicated by `idOf(value)`.
  */
-function nearest(s, pool, tierOf, idOf = (v) => v) {
+// Group a fuzzy pool by candidate length so a lookup only scans the few
+// lengths a typo could plausibly reach (big win on 10k-word pools).
+function byLength(pool) {
+  if (pool.byLen) return pool.byLen;
+  const out = [];
+  for (const row of pool) (out[row[0].length] ||= []).push({ cand: row[0], value: row[1], csk: row[2], hist: letterHist(row[0]) });
+  Object.defineProperty(pool, 'byLen', { value: out });
+  return out;
+}
+
+// Letter histogram: every edit costs ≥ 0.4 and changes the histogram's L1
+// distance by at most 2, so 0.2 × L1 is a safe lower bound on the distance.
+function letterHist(w) {
+  const h = new Uint8Array(27);
+  for (let i = 0; i < w.length; i++) { const c = w.charCodeAt(i) - 97; h[c >= 0 && c < 26 ? c : 26]++; }
+  return h;
+}
+function histL1(a, b, stop) {
+  let d = 0;
+  for (let i = 0; i < 27; i++) { d += a[i] > b[i] ? a[i] - b[i] : b[i] - a[i]; if (d > stop) return d; }
+  return d;
+}
+
+function nearest(s, pool, tierOf, idOf = (v) => v, { strict = false } = {}) {
   const tb = (n) => (n === 3 ? 0.6 : typoBudget(n)); // 3 letters: one swap or fat-finger
-  const budget = tb(s.length);
-  const sk = s.length >= 4 ? soundKey(s) : '';
+  // A correctly spelled real word is less likely to be a typo: only offer
+  // very close neighbours, and no sound-alike stretch.
+  const budget = strict ? Math.min(1, tb(s.length)) : tb(s.length);
+  const sk = !strict && s.length >= 4 ? soundKey(s) : '';
   const found = new Map();
-  for (const [cand, value, csk] of pool) {
+  const maxCap = Math.max(budget + 1.5, s.length * 0.45);
+  const buckets = byLength(pool);
+  const lo = Math.max(1, Math.floor(s.length - maxCap - 1)), hi = Math.min(buckets.length - 1, Math.ceil(s.length + maxCap + 1));
+  const sh = letterHist(s);
+  for (let len = lo; len <= hi; len++) for (const { cand, value, csk, hist } of buckets[len] || []) {
     const lim = Math.min(budget, tb(cand.length));
     const soundsSame = sk && sk.length >= 3 && csk === sk;
     const cap = soundsSame ? Math.max(lim + 1.5, s.length * 0.45) : lim;
     if (cap <= 0 || Math.abs(cand.length - s.length) > cap + 1) continue;
+    if (histL1(sh, hist, cap * 5) * 0.2 > cap) continue;
     const d = weightedDistance(s, cand, cap);
     if (d > cap) continue;
     const score = fuzzyScore(soundsSame ? Math.min(d, lim || d) * 0.85 : d, s, cand, tierOf(value));
@@ -81,7 +111,7 @@ function nearest(s, pool, tierOf, idOf = (v) => v) {
     if (!prev || score < prev.score) found.set(id, { value, score });
   }
   // Long inputs that merely *contain* an answer ("golden retriever dog").
-  if (s.length >= 7 && found.size === 0) {
+  if (s.length >= 7 && found.size === 0 && !strict) {
     for (const [cand, value] of pool) {
       if (cand.length >= 5 && s.length - cand.length <= 6 && (s.startsWith(cand) || s.endsWith(cand))) {
         const id = idOf(value);
@@ -131,7 +161,7 @@ class CategoryIndex {
     });
   }
 
-  match(input) {
+  match(input, dict) {
     const k = keyOf(input);
     if (!k) return { ok: false, reason: 'empty' };
     const s = singular(k);
@@ -143,7 +173,8 @@ class CategoryIndex {
     }
     // Autocorrect: the closest bank entries. The player confirms the
     // suggestion before it counts (see round.js), so we can be generous.
-    const near = nearest(s, this.fuzzyPool, (e) => e.tier, (e) => e.key);
+    const strict = !!dict && !clean(input).includes(' ') && (dict.has(k) || dict.has(s));
+    const near = nearest(s, this.fuzzyPool, (e) => e.tier, (e) => e.key, { strict });
     if (near.length) return { ok: true, entry: near[0].value, corrected: true, alternatives: near.map((n) => n.value) };
     return { ok: false, reason: 'unknown' };
   }
@@ -235,7 +266,7 @@ class WordPromptIndex {
     const top = this.pool.filter(([w]) => isPresentable(w))
       .sort((a, b) => a[1] - b[1] || a[0].length - b[0].length || (a[0] < b[0] ? -1 : 1))
       .slice(0, 5).map(([w]) => titleCase(w));
-    const deep = shuffle(this.pool.filter(([w, lv]) => lv >= 50 && lv <= 60 && isPresentable(w)), rand).slice(0, 5).map(([w]) => titleCase(w));
+    const deep = shuffle(this.pool.filter(([w, lv]) => lv >= 55 && lv <= 60 && isPresentable(w)), rand).slice(0, 5).map(([w]) => titleCase(w));
     return { top, deep, total: this.pool.length };
   }
 }
@@ -278,7 +309,7 @@ export class Bank {
 
   /** Check an answer. Returns { ok, entry:{display,tier,key}, corrected, points } or { ok:false, reason, hint }. */
   check(promptId, input) {
-    const r = this.index(promptId).match(input);
+    const r = this.index(promptId).match(input, this.dict);
     if (r.ok) r.points = tierInfo(r.entry.tier).points;
     return r;
   }

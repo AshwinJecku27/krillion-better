@@ -10,6 +10,7 @@ import { transportKind } from './net.js';
 import { profileBadge, openProfile, missionsCard } from './progress.js';
 import { cloudEnabled, initCloud, account } from './cloud.js';
 import { initAccountUI, openAuth, leaderboardScreen } from './account.js';
+import { openGuide } from './guide.js';
 import { startSky, setReducedMotion, warp } from './fx.js';
 import { sfx, setSound, soundOn, setMusic, music } from './audio.js';
 
@@ -41,6 +42,7 @@ async function route_() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const [name, arg] = parts;
   if (name !== 'party') leaveParty();
+  document.body.classList.remove('home-wide');
   // Hyperspace between sections; the game screens pick their own music.
   if (lastRoute !== null && lastRoute !== name) { warp(); sfx.warp(); }
   lastRoute = name;
@@ -88,44 +90,75 @@ function homeScreen() {
   });
   const bs = app.bank.raw.stats;
 
-  mount(h('div.screen',
-    h('div.home-top', profileBadge(() => openProfile(homeScreen))),
+  const partyCode = h('input.field.code-input', {
+    placeholder: 'CODE', maxlength: 4, autocapitalize: 'characters', spellcheck: false, 'aria-label': 'Party code',
+    oninput: (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); },
+    onkeydown: (e) => { if (e.key === 'Enter') joinCode(); },
+  });
+  const joinCode = () => {
+    const c = partyCode.value;
+    if (c.length !== 4) { partyCode.focus(); partyCode.classList.remove('shake'); void partyCode.offsetWidth; partyCode.classList.add('shake'); sfx.error(); return; }
+    app.go(`party/${c}`);
+  };
+  const tile = (icon, title, sub, onclick, cls = '') => h('button.tile', { class: cls, onclick },
+    h('span.tile-ico', icon), h('span.tile-text', h('b', title), h('small', sub)));
+
+  document.body.classList.add('home-wide');
+  mount(h('div.screen.home',
+    h('div.home-top',
+      h('div.home-brand', h('h1', h('span.grad-text', 'LONGSHOT')), h('p', 'The rarer your answer, the brighter you shine.')),
+      profileBadge(() => openProfile(homeScreen))),
+    h('div.feature-grid',
+      // ---- Daily Sky -------------------------------------------------
+      h('section.card.feature.daily-card',
+        h('div.feature-art', { 'aria-hidden': 'true' }, h('img.hero-logo', { src: 'assets/logo.svg', alt: '' }), h('span.orbiter'), h('span.orbiter.b')),
+        h('div.kicker-row', h('div.feature-kicker', h('span.live-dot'), 'Today’s puzzle'),
+          stats.streak ? h('span.chip.streak-chip', { title: 'Current streak' }, `🔥 ${stats.streak} day streak`) : null),
+        h('div.daily-top',
+          h('div', h('h2.feature-title', 'Daily Sky ', h('span.grad-text', `#${num}`)), h('div.eyebrow', fmtDate(key, { weekday: 'long', month: 'long', day: 'numeric' })))),
+        h('p.feature-sub', 'Seven prompts. One answer each. Everyone on Earth gets the same sky — can you find what nobody else will?'),
+        h('div.daily-meta',
+          h('span.chip', `✦ ${PROMPTS_PER_DAY} prompts`), h('span.chip', `⏱ ${DAILY_SECONDS}s each`), h('span.chip', '🌍 Same for everyone')),
+        h('div.sky-preview',
+          h('div.daily-dots', dots),
+          h('small.faint', status === 'new' ? 'Seven stars waiting to light up' : status === 'progress' ? `${rec.results.length} of ${PROMPTS_PER_DAY} lit — keep going` : 'Tonight’s constellation')),
+        h('div.feature-foot',
+          status === 'done'
+            ? h('div', h('div.row.done-row',
+                h('div', h('small.muted', 'You scored'), h('div.done-score', rec.score, h('span.muted', ` / ${PROMPTS_PER_DAY * 100}`))),
+                h('div', { style: { textAlign: 'right' } }, h('small.muted', 'Next sky in'), h('div.done-next', countdown))),
+              h('button.btn.primary.block.big-cta', { onclick: () => app.go('daily') }, 'See my constellation ✦'))
+            : h('button.btn.primary.block.big-cta', { onclick: () => app.go('daily') }, status === 'progress' ? 'Continue today’s sky ✦' : 'Play today’s sky ✦'))),
+      // ---- Star Party ------------------------------------------------
+      h('section.card.feature.party-feature',
+        h('div.party-art', { 'aria-hidden': 'true' }, h('span', '🚀'), h('span', '🪐'), h('span', '✨'), h('span', '🎉')),
+        h('div.feature-kicker.party', h('span.live-dot'), 'Live multiplayer'),
+        h('h2.feature-title', 'Star ', h('span.grad-text', 'Party')),
+        h('p.feature-sub', 'Race up to 12 friends in real time. Rare answers score big, matching someone splits the points, and power-ups can flip the whole race.'),
+        h('div.daily-meta',
+          h('span.chip', '👥 Up to 12'), h('span.chip', '🚀 Power-ups'), h('span.chip', '🌍 Public lobbies')),
+        h('ol.party-steps',
+          h('li', h('b', '1'), h('span', 'Host a party or jump into an open one')),
+          h('li', h('b', '2'), h('span', 'Everyone answers the same prompt at once')),
+          h('li', h('b', '3'), h('span', 'Rarest answers race your rocket ahead'))),
+        h('div.feature-foot',
+          h('button.btn.primary.block.big-cta.party-cta', { onclick: () => app.go('party') }, '🎉 Host or browse parties'),
+          h('div.code-join', partyCode, h('button.btn', { onclick: joinCode }, 'Join'))))),
     cloudEnabled && !account.username ? h('button.guest-banner', { onclick: () => openAuth('signup') },
       h('span.gb-ico', '☁️'),
       h('span', h('b', 'Save your progress everywhere'), h('small', 'Create an account to keep your streaks, levels and unlocks on every device — and join the global leaderboards.')),
       h('span.gb-go', 'Sign up →')) : null,
-    h('div.hero',
-      h('div.hero-logo-wrap', h('img.hero-logo', { src: 'assets/logo.svg', alt: '' }), h('span.orbiter'), h('span.orbiter.b')),
-      h('h1', h('span.grad-text', 'LONGSHOT')),
-      h('p', 'Seven prompts. One answer each. The rarer your answer, the brighter you shine.')),
-    h('section.card.daily-card',
-      h('div.daily-top',
-        h('div', h('div.eyebrow', fmtDate(key, { weekday: 'long', month: 'long', day: 'numeric' })), h('h2.daily-title', `Daily Sky #${num}`)),
-        stats.streak ? h('span.chip', { title: 'Current streak' }, `🔥 ${stats.streak}`) : null),
-      h('div.daily-meta',
-        h('span.chip', `✦ ${PROMPTS_PER_DAY} prompts`), h('span.chip', `⏱ ${DAILY_SECONDS}s each`), h('span.chip', '🌍 Same sky for everyone')),
-      status !== 'new' ? h('div.daily-dots', dots) : null,
-      status === 'done'
-        ? h('div', h('div.row', { style: { justifyContent: 'space-between', marginBottom: '14px' } },
-            h('div', h('div.muted', { style: { fontSize: '.85rem' } }, 'You scored'), h('div', { style: { fontFamily: 'var(--display)', fontSize: '2rem', fontWeight: 700 } }, rec.score, h('span.muted', { style: { fontSize: '1rem' } }, ` / ${PROMPTS_PER_DAY * 100}`))),
-            h('div', { style: { textAlign: 'right' } }, h('div.muted', { style: { fontSize: '.85rem' } }, 'Next sky in'), h('div', { style: { fontFamily: 'var(--display)', fontSize: '1.3rem', fontWeight: 700 } }, countdown))),
-          h('button.btn.primary.block', { onclick: () => app.go('daily') }, 'See my constellation ✦'))
-        : h('button.btn.primary.block', { onclick: () => app.go('daily') }, status === 'progress' ? 'Continue today’s sky ✦' : 'Play today’s sky ✦')),
-    missionsCard(msUntilNext, fmtClock),
-    h('div.mode-grid',
-      h('button.mode.party', { onclick: () => app.go('party') },
-        h('span.ico', '🎉'),
-        h('div', h('b', 'Star Party'), h('small', 'Live multiplayer with friends — share a code and play together.')),
-        h('span.go', '→')),
-      h('button.mode.blitz', { onclick: () => app.go('blitz') },
-        h('span.ico', '⚡'),
-        h('div', h('b', 'Blitz'), h('small', store.blitzBest ? `60 seconds, endless prompts, combo multipliers · best ${store.blitzBest}` : '60 seconds, endless prompts, combo multipliers.')),
-        h('span.go', '→')),
-      cloudEnabled ? h('button.mode.lb', { onclick: () => app.go('leaderboard') }, h('span.ico', '🏆'), h('div', h('b', 'Leaderboards'), h('small', 'Today’s best skies, top XP and Blitz records worldwide.')), h('span.go', '→')) : null,
-      h('button.mode', { onclick: () => app.go('practice') }, h('span.ico', '🎯'), h('div', h('b', 'Practice'), h('small', 'Unlimited random prompts or pick a category.'))),
-      h('button.mode', { onclick: () => app.go('archive') }, h('span.ico', '📅'), h('div', h('b', 'Archive'), h('small', 'Replay every past Daily Sky.'))),
-      h('button.mode', { onclick: () => app.go('library') }, h('span.ico', '📚'), h('div', h('b', 'Library'), h('small', `Browse all ${bs.categories + bs.wordPrompts} prompts.`))),
-      h('button.mode', { onclick: () => openStats() }, h('span.ico', '📊'), h('div', h('b', 'Stats'), h('small', stats.played ? `${stats.played} played · best ${stats.best}` : 'Your streaks and rarest finds.')))),
+    h('div.home-lower',
+      missionsCard(msUntilNext, fmtClock),
+      h('section.more',
+        h('h3.more-title', 'More ways to play'),
+        h('div.tile-grid',
+          tile('⚡', 'Blitz', store.blitzBest ? `Best ${store.blitzBest}` : '60-second combo rush', () => app.go('blitz'), 'blitz'),
+          cloudEnabled ? tile('🏆', 'Leaderboards', 'Top players worldwide', () => app.go('leaderboard'), 'gold') : null,
+          tile('🎯', 'Practice', 'Endless prompts', () => app.go('practice')),
+          tile('📅', 'Archive', 'Replay past skies', () => app.go('archive')),
+          tile('📚', 'Library', `${bs.categories + bs.wordPrompts} prompts`, () => app.go('library')),
+          tile('📊', 'Stats', stats.played ? `${stats.played} played · best ${stats.best}` : 'Streaks & rare finds', () => openStats())))),
     h('div.bank-stats',
       h('span', h('b', bs.answers.toLocaleString()), ' curated answers'),
       h('span', h('b', bs.words.toLocaleString()), ' dictionary words'),
@@ -259,17 +292,7 @@ function libraryScreen() {
 
 // --------------------------------------------------------------- modals ---
 function openHelp(after) {
-  modal('How to play', h('div',
-    h('p', 'Each Daily Sky has ', h('b', '7 prompts'), ' like “Name a fruit” or “A word that starts with QU”. You get ', h('b', `${DAILY_SECONDS} seconds`), ' and one accepted answer per prompt.'),
-    h('p', 'Every answer has a rarity. ', h('b', 'The less obvious your answer, the more points it’s worth'), ' — banana is fine, but durian is better.'),
-    h('div.tier-table', TIERS.map((t) => h('div.tier-row',
-      h('span.dot', { style: { background: t.color, boxShadow: `0 0 10px ${t.color}` } }),
-      h('div', h('b', t.name), h('div.muted', { style: { fontSize: '.85rem' } }, t.blurb)),
-      h('b', { style: { color: t.color } }, `+${t.points}`)))),
-    h('p', '✎ Made a typo? We’ll ask “Did you mean…?” — press Enter to accept or keep typing. Not on our list? Keep trying until the timer runs out.'),
-    h('p', '🌍 Everyone gets the same sky each day (resets at midnight UTC). Share your constellation, keep your streak, and throw a ', h('b', 'Star Party'), ' to play live with friends.'),
-    h('button.btn.primary.block', { onclick: () => closeModal() }, after ? 'Let’s go ✦' : 'Got it')),
-  { onClose: after });
+  openGuide('basics', { after, seconds: DAILY_SECONDS });
 }
 
 function openStats() {

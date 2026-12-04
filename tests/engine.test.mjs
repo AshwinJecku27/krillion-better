@@ -45,7 +45,7 @@ test('surnames work in people categories', () => {
 
 test('rarity tiers', () => {
   assert.equal(bank.check('fruit', 'banana').entry.tier, 1);
-  assert.equal(bank.check('fruit', 'durian').entry.tier, 4);
+  assert.equal(bank.check('fruit', 'durian').entry.tier, 3);
   assert.equal(bank.check('fruit', 'cupuacu').points, 100);
 });
 

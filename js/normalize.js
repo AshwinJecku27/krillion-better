@@ -109,31 +109,42 @@ export function weightedDistance(a, b, max = Infinity) {
   if (a === b) return 0;
   const la = a.length, lb = b.length;
   if (Math.abs(la - lb) * 0.4 > max) return max + 1;
-  let prev2 = null;
-  let prevMin = 0;
-  let prev = new Array(lb + 1);
+  // Three reusable rows (this runs thousands of times per lookup).
+  if (BUF.length < lb + 1) { BUF.length = 0; for (let k = 0; k < 3; k++) BUF.push(new Float64Array(lb + 32)); }
+  let prev2 = BUF[0], prev = BUF[1], cur = BUF[2];
+  const insB = INS_B.length >= lb ? INS_B : (INS_B = new Float64Array(lb + 32));
+  for (let j = 0; j < lb; j++) insB[j] = insCost(b, j);
   prev[0] = 0;
-  for (let j = 1; j <= lb; j++) prev[j] = prev[j - 1] + insCost(b, j - 1);
+  for (let j = 1; j <= lb; j++) prev[j] = prev[j - 1] + insB[j - 1];
+  let prevMin = 0;
   for (let i = 1; i <= la; i++) {
-    const cur = new Array(lb + 1);
-    cur[0] = prev[0] + insCost(a, i - 1);
+    const ai = a.charCodeAt(i - 1), ia = insCost(a, i - 1);
+    const row = SUB[ai] || null;
+    cur[0] = prev[0] + ia;
     let rowMin = cur[0];
     for (let j = 1; j <= lb; j++) {
-      let v = Math.min(
-        prev[j] + insCost(a, i - 1),
-        cur[j - 1] + insCost(b, j - 1),
-        prev[j - 1] + subCost(b[j - 1], a[i - 1]),
-      );
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 0.6);
+      const bj = b.charCodeAt(j - 1);
+      const sc = ai === bj ? 0 : row && bj < 128 ? row[bj] : 1;
+      let v = prev[j] + ia;
+      const w = cur[j - 1] + insB[j - 1]; if (w < v) v = w;
+      const x = prev[j - 1] + sc; if (x < v) v = x;
+      if (i > 1 && j > 1 && ai === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === bj) { const t = prev2[j - 2] + 0.6; if (t < v) v = t; }
       cur[j] = v;
       if (v < rowMin) rowMin = v;
     }
     if (rowMin > max && prevMin > max) return max + 1;
     prevMin = rowMin;
-    prev2 = prev;
-    prev = cur;
+    const t = prev2; prev2 = prev; prev = cur; cur = t;
   }
   return prev[lb];
+}
+const BUF = [];
+let INS_B = new Float64Array(64);
+// subCost as a lookup table for ASCII letters (row = intended char).
+const SUB = [];
+for (let x = 97; x <= 122; x++) {
+  SUB[x] = new Float64Array(128).fill(1);
+  for (let y = 97; y <= 122; y++) SUB[x][y] = subCost(String.fromCharCode(y), String.fromCharCode(x));
 }
 // Dropping or adding a letter that doubles its neighbour ("bannana") is cheap.
 function insCost(s, i) {
