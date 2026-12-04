@@ -1008,14 +1008,17 @@ function runClient(app, conn, me, code) {
     const mine = meP();
     if (!state.settings.powerups || state.phase !== 'round' || !mine) return [];
     const used = mine.power;
+    const total = Object.keys(POWER_INFO).reduce((n, k) => n + (mine.powers?.[k] || 0), 0);
     const head = h('div.power-head',
       h('b', '⚡ Power-ups'),
+      h('span.pw-total', { class: total ? '' : 'none' }, total ? `${total} use${total === 1 ? '' : 's'} left this game` : 'No uses left'),
       h('small', used ? 'Used this round — lock in your answer!' : mine.locked ? 'You’ve locked in' : 'Optional · one per round · use before you lock in'),
       helpDot('party', 'How power-ups work'));
     const btns = Object.entries(POWER_INFO).map(([kind, info]) => {
       const left = mine.powers?.[kind] || 0;
       const active = used === kind;
-      const state_ = active ? 'ACTIVE' : !left ? 'Used up' : used || mine.locked ? 'Next round' : `${left} left`;
+      const uses = `${left} use${left === 1 ? '' : 's'} left`;
+      const state_ = active ? `ACTIVE · ${left} left` : !left ? '0 uses left' : used || mine.locked ? `${uses} · next round` : uses;
       return h('button.power-btn', {
         type: 'button', class: `${kind} ${active ? 'active' : ''} ${!left && !active ? 'spent' : ''}`, disabled: !!used || !left || mine.locked,
         title: info.long, 'aria-label': `${info.name}: ${info.long} ${state_}`,
@@ -1023,7 +1026,8 @@ function runClient(app, conn, me, code) {
       },
         h('span.pw-ico', info.icon),
         h('span.pw-txt', h('b', info.name), h('small', info.effect)),
-        h('span.pw-left', { class: active ? 'on' : !left ? 'none' : '' }, state_));
+        h('span.pw-left', { class: active ? 'on' : !left ? 'none' : '' },
+          h('span.pw-pips', [0].map((i) => h('i', { class: i < left ? 'on' : '' }))), state_));
     });
     return [head, h('div.power-row', btns)];
   }

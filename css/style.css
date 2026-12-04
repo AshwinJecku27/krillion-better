@@ -1115,3 +1115,11 @@ body.home-wide main#app { width: min(1060px, 100%); }
 }
 @media (max-width: 480px) { .power-btn .pw-txt small { display: block; } }
 .scoring-card .row > .btn { flex: none; width: auto; }
+
+/* power-up use counters */
+.pw-total { margin-left: auto; padding: 2px 9px; border-radius: 99px; font-size: 0.72rem; font-weight: 800; background: rgba(255, 209, 102, 0.16); color: var(--accent-3); white-space: nowrap; }
+.pw-total.none { background: rgba(255, 255, 255, 0.06); color: var(--faint); }
+.pw-left { display: inline-flex; align-items: center; gap: 6px; }
+.pw-pips { display: inline-flex; gap: 3px; }
+.pw-pips i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; opacity: 0.5; }
+.pw-pips i.on { background: currentColor; opacity: 1; box-shadow: 0 0 6px currentColor; }
