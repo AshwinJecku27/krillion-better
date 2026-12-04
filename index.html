@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Longshot — the rarer the answer, the brighter you shine</title>
-  <meta name="description" content="A free daily word game. Seven prompts, one answer each — the rarer your answer, the more points you score. Same puzzle for everyone, plus real-time multiplayer Star Parties." />
+  <meta name="description" content="The daily word game where rare answers win. Seven prompts, one answer each — the rarer your answer, the more points you score. Same puzzle for everyone, plus real-time multiplayer Star Parties." />
   <meta name="theme-color" content="#050816" />
   <meta property="og:title" content="Longshot" />
   <meta property="og:description" content="The rarer your answer, the brighter you shine. A daily word game with multiplayer Star Parties." />
@@ -18,6 +18,9 @@
 </head>
 <body>
   <div class="nebula" aria-hidden="true"></div>
+  <div class="aurora" aria-hidden="true"></div>
+  <div class="planet" aria-hidden="true"><div class="planet-ring"></div><div class="planet-body"></div><div class="planet-ring front"></div></div>
+  <div class="moonlet" aria-hidden="true"></div>
   <canvas id="sky" aria-hidden="true"></canvas>
   <canvas id="fx" aria-hidden="true"></canvas>
 
@@ -27,6 +30,7 @@
       <span class="brand-name">LONGSHOT</span>
     </button>
     <nav class="top-actions" aria-label="Menu">
+      <button class="acct-btn" id="accountBtn" hidden aria-label="Sign in"></button>
       <button class="icon-btn" data-action="help" aria-label="How to play" title="How to play">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
       </button>

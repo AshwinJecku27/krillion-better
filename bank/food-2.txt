@@ -1,0 +1,86 @@
+# Answer bank: FOOD & DRINK (expansion pack)
+# "since" = first Daily Sky date these may appear in (older puzzles never change).
+
+@herb | Name a herb | food | since 2026-12-04
+1 basil, parsley, mint, rosemary, thyme, oregano, cilantro/coriander
+2 dill, sage, chives, bay leaf/bay leaves/bay, tarragon, lavender, lemongrass, marjoram, chamomile
+3 fennel, lemon balm, chervil, sorrel, savory/summer savory/winter savory, borage, catnip, peppermint, spearmint, thai basil, holy basil/tulsi, curry leaf/curry leaves, stevia, garlic chives
+4 lovage, epazote, shiso/perilla, culantro, hyssop, rue, angelica, bergamot, verbena/lemon verbena, mugwort, yarrow, wormwood, feverfew, comfrey, pennyroyal, mitsuba, rau ram/vietnamese coriander, papalo, fenugreek leaves/methi, sweet woodruff, salad burnet, valerian
+5 sweet cicely, costmary, horehound, tansy, calamint, betony, santolina, hoja santa, rice paddy herb/ngo om, lemon myrtle, sassafras, chicory, mexican mint marigold, alecost, lady's mantle, self-heal, agrimony, skullcap, motherwort, wood sorrel
+
+@seafood | Name a type of seafood | food | since 2026-12-04
+1 shrimp/prawn, salmon, tuna, crab, lobster, oyster, clam, cod
+2 scallop, mussel, squid/calamari, octopus, crawfish/crayfish/crawdad, tilapia, halibut, catfish, trout, mahi mahi/mahi-mahi/dorado, swordfish, sardine, anchovy
+3 sea bass, snapper/red snapper, flounder, haddock, mackerel, sole, eel/unagi, caviar, roe, sea urchin/uni, langoustine, king crab, snow crab, dungeness crab, cockle, monkfish, herring, pollock, grouper, perch
+4 abalone, conch, geoduck, razor clam, whelk, periwinkle, cuttlefish, barramundi, branzino, turbot, arctic char, john dory, skate, sablefish/black cod, hake, smelt, shad, sea cucumber, krill, rockfish, wahoo, opah, yellowtail/hamachi, bluefish, cobia
+5 percebes/goose barnacle, sea squirt, bottarga, cod tongue, monkfish liver/ankimo, shirako, lamprey, sea snail, limpet, mantis shrimp, bombay duck, sea grapes/umibudo, slipper lobster, moreton bay bug, langostino, elver, gooseneck barnacle, surströmming/surstromming, lutefisk, hakarl
+
+@cookie | Name a type of cookie | food | since 2026-12-04
+1 chocolate chip, oatmeal raisin/oatmeal, sugar cookie/sugar, peanut butter, oreo, snickerdoodle
+2 gingerbread, shortbread, macaron, fortune cookie, biscotti, double chocolate, white chocolate macadamia, ginger snap/gingersnap, thumbprint, animal cracker, fig newton, girl scout cookie, thin mint, chips ahoy
+3 macaroon, madeleine, wafer, butter cookie, snowball/russian tea cake/mexican wedding cookie, linzer, molasses, black and white, pinwheel, sandwich cookie, nutter butter, vanilla wafer, samoa/caramel delite, tagalong, graham cracker, no-bake, lemon cookie, crinkle, peanut butter blossom/blossom
+4 amaretti, pizzelle, spritz, rugelach, palmier, stroopwafel, florentine, lebkuchen, speculoos/speculaas/biscoff, hamantaschen, alfajor, polvoron, kourabiedes, anzac biscuit/anzac, jammie dodger, digestive, hobnob, custard cream, bourbon biscuit, tuile, langue de chat, pfeffernüsse/pfeffernusse, springerle, cuccidati, ricciarelli
+5 krumkake, kipferl, vanillekipferl, sandbakkelse, berger cookie, ma'amoul/maamoul, nankhatai, koulourakia, melomakarono, zimtsterne, biscochito, kolache cookie, krumiri, cantucci, garibaldi, tim tam, kue putri salju, galletas maria/maria biscuit, mamool, chinese almond cookie
+
+@cake | Name a type of cake | food | since 2026-12-04
+1 chocolate, vanilla, cheesecake, carrot, red velvet, birthday cake/birthday, cupcake
+2 pound cake, angel food, sponge, coffee cake, funfetti, german chocolate, lemon, ice cream cake, fruitcake, black forest, tiramisu, devil's food, strawberry shortcake/shortcake, upside down/pineapple upside down, bundt
+3 tres leches, chiffon, lava cake/molten chocolate, marble, banana, spice cake, boston cream pie, red velvet cupcake, rum cake, opera cake, victoria sponge, layer cake, sheet cake, wedding cake, swiss roll/jelly roll, hummingbird, coconut cake, mud cake, pumpkin
+4 baked alaska, battenberg, dobos torte, sachertorte, schwarzwälder/schwarzwalder, madeira, genoise, financier, charlotte, kouign amann, king cake, mille crepe, castella, smith island cake, lamington, pavlova, princess cake/prinsesstarta, panettone, stollen, babka, simnel, dundee cake, gâteau basque/gateau basque, bienenstich, kransekake
+5 baumkuchen, spettekaka, prekmurska gibanica, medovik, napoleon cake, esterházy torte/esterhazy torte, punschkrapfen, kladdkaka, bolo rei, mazurek, šakotis/sakotis, tarta de santiago, sfouf, basbousa, bibingka, ube cake, pandan chiffon, kasutera, pastel de tres leches, frankfurter kranz, zuger kirschtorte
+
+@pastry | Name a pastry | food | since 2026-12-04
+1 croissant, donut/doughnut, danish, muffin, cinnamon roll, eclair
+2 turnover, scone, churro, strudel, cream puff, baklava, puff pastry, pie, tart, bear claw, cannoli, beignet, pop tart
+3 pain au chocolat/chocolate croissant, profiterole, napoleon/mille-feuille/millefeuille, palmier, kolache, empanada, crumpet, fritter/apple fritter, cruller, galette, pastel de nata/pasteis de nata/portuguese tart, éclair, kringle, rugelach, sfogliatella, pain aux raisins
+4 kouign-amann/kouign amann, cronut, sopapilla, zeppole, bomboloni, kanelbulle, morning bun, chouquette, paris-brest, religieuse, croquembouche, pithivier, chausson, bougatsa, galaktoboureko, börek/borek, gibanica, cornetto, ensaïmada/ensaimada, pastizz, banket, flaky pastry
+5 qurabiya, jalebi, vol-au-vent/vol au vent, sfinge, pastéis de belém, tebirkes, spandauer, krapfen, pączki/paczki, kürtőskalács/kurtoskalacs, trdelník/trdelnik, oliebol, berliner, schneeball, rosette, buñuelo/bunuelo, chebakia, mantecado, pionono, khachapuri
+
+@worlddish | Name a famous dish from anywhere in the world | food | since 2026-12-04
+1 pizza, sushi, tacos/taco, hamburger/burger, pasta, curry, fried rice
+2 ramen, paella, lasagna, burrito, pad thai, dumplings, kebab, falafel, fish and chips, hot dog, spaghetti, pho, risotto, enchiladas
+3 biryani, goulash, moussaka, bibimbap, tikka masala/chicken tikka masala, shepherd's pie, poutine, ceviche, pierogi, borscht, tagine, jambalaya, gumbo, schnitzel, coq au vin, ratatouille, bouillabaisse, peking duck, kimchi, hummus, gyro, shawarma, dim sum, tamales, carbonara, mole
+4 feijoada, bobotie, jollof rice/jollof, injera, doro wat, nasi goreng, rendang, laksa, adobo, sinigang, lechon, cassoulet, choucroute, haggis, bigos, plov, khachapuri, pelmeni, beef stroganoff/stroganoff, chilli crab, hainanese chicken rice/chicken rice, bunny chow, poke, mapo tofu, okonomiyaki, takoyaki, bulgogi, massaman, satay, tom yum, mansaf, kushari/koshari, shakshuka, chiles en nogada, pupusa, arepa, bandeja paisa, ajiaco, lomo saltado, asado, churrasco
+5 fesenjan, ghormeh sabzi, mohinga, amok, ful medames, machboos, kabsa, egusi soup, fufu, thieboudienne, bobó de camarão, moqueca, cuy, pachamanca, salteña, chivito, picanha, kalua pig, loco moco, plasas, matoke, nshima, ugali, sadza, bryndzové halušky/halusky, smalahove, rakfisk, cepelinai, raclette, fondue, hákarl, surströmming, kibbeh, maqluba, kottu roti, hoppers, momo, thukpa, dal bhat, kare-kare
+
+@legume | Name a bean or legume | food | since 2026-12-04
+1 black bean, kidney bean, pinto bean, chickpea/garbanzo, lentil, peanut, green bean
+2 navy bean, lima bean/butter bean, soybean/soy, edamame, pea, split pea, black-eyed pea/black eyed pea, cannellini, great northern, refried beans
+3 fava bean/broad bean, mung bean, adzuki/azuki/red bean, snow pea, snap pea/sugar snap pea, red lentil, green lentil, lupin/lupini, chickpea flour, cranberry bean/borlotti, garbanzo bean
+4 urad dal/black gram, toor dal/pigeon pea, moth bean, tepary bean, runner bean, flageolet, puy lentil, beluga lentil, yardlong bean, winged bean, hyacinth bean, cowpea, carob, tamarind, alfalfa, clover, fenugreek, jicama, peanut
+5 bambara groundnut, marama bean, velvet bean, jack bean, sword bean, horse gram, rice bean, sataw/stink bean/parkia, guar/cluster bean, lablab, sainfoin, vetch, licorice root, mesquite bean, scarlet runner, anasazi bean, rattlesnake bean, christmas lima, mayocoba, peruano
+
+@mushroom | Name a mushroom | food | since 2026-12-04
+1 button mushroom/white mushroom, portobello/portabella, shiitake, truffle
+2 cremini/crimini/baby bella, oyster mushroom/oyster, chanterelle, morel, porcini, enoki
+3 maitake/hen of the woods, lion's mane/lions mane, king oyster/king trumpet, chicken of the woods, black trumpet, puffball, death cap, fly agaric/amanita, reishi, chaga, cordyceps, wood ear, straw mushroom, beech mushroom/shimeji
+4 matsutake, hedgehog mushroom, lobster mushroom, shaggy mane, cauliflower mushroom, honey fungus, destroying angel, inky cap, bolete, cep, nameko, blewit, oyster, saffron milk cap, chicken mushroom, jelly ear, turkey tail
+5 caesar's mushroom/amanita caesarea, false morel, deer mushroom, velvet foot, St. George's mushroom, fairy ring mushroom, parasol mushroom, sulphur tuft, stinkhorn, earthstar, witches' butter, amethyst deceiver, magpie inkcap, devil's cigar, bleeding tooth, chanterelle cibarius, candy cap, huitlacoche/corn smut, matsutake, blue milk cap, bear's head tooth
+
+@coffeedrink | Name a coffee drink | food | since 2026-12-04
+1 latte, cappuccino, espresso, americano, mocha, iced coffee
+2 macchiato, frappuccino, cold brew, flat white, black coffee, decaf, caramel macchiato, pumpkin spice latte, cafe au lait, drip coffee
+3 cortado, affogato, irish coffee, red eye, ristretto, lungo, doppio, nitro cold brew, turkish coffee, vietnamese iced coffee/ca phe sua da, frappe, breve, café con leche/cafe con leche, dalgona, piccolo
+4 cafe cubano/cuban coffee/cafecito, carajillo, cafe bombon, long black, galao, café de olla/cafe de olla, mazagran, eiskaffee, wiener melange/melange, einspänner/einspanner, red eye, black eye, dead eye, marocchino, shakerato, bulletproof coffee
+5 kopi luwak, egg coffee/ca phe trung, yuenyeung/yuanyang, kaffeost, cafe touba, qishr, kopi tubruk, kahve, caffè corretto/caffe corretto, caffè d'orzo/caffe dorzo, pharisäer/pharisaer, rüdesheimer kaffee, bicerin, mocha java, cafe de olla
+
+@tea | Name a type of tea | food | since 2026-12-04
+1 green tea, black tea, iced tea, chamomile, earl grey, sweet tea
+2 peppermint, chai, oolong, white tea, english breakfast, matcha, jasmine, herbal, bubble tea/boba, hibiscus, lemon
+3 rooibos, darjeeling, assam, ginger, pu-erh/puer, sencha, mint tea, lapsang souchong, yerba mate/mate, thai tea, milk tea, masala chai, irish breakfast, kombucha, genmaicha, hojicha
+4 gyokuro, ceylon, keemun, oolong, tieguanyin/tie guan yin, da hong pao, silver needle, white peony/bai mu dan, honeybush, lady grey, russian caravan, kukicha, bancha, butter tea, teh tarik, sun tea, arnold palmer, barley tea, rose tea, chrysanthemum
+5 bai hao yinzhen, jun shan yinzhen, huangshan maofeng, longjing/dragon well, biluochun, wuyi rock, phoenix dancong, gaba tea, yellow tea, kabusecha, tamaryokucha, guayusa, cascara, mamaki, tulsi, lemon verbena, yaupon, sobacha, labrador tea, moringa
+
+@sauce | Name a sauce | food | since 2026-12-04
+1 ketchup, barbecue/bbq, soy sauce, hot sauce, marinara/tomato sauce, alfredo, ranch
+2 pesto, gravy, salsa, teriyaki, sriracha, hollandaise, buffalo, tartar sauce, sweet and sour, honey mustard, cheese sauce, worcestershire
+3 bechamel/white sauce, chimichurri, hoisin, aioli, tzatziki, vodka sauce, bolognese, oyster sauce, fish sauce, cocktail sauce, peanut sauce, enchilada sauce, mole, bearnaise, tahini, au jus, remoulade, cranberry sauce, gochujang, ponzu
+4 velouté/veloute, espagnole, demi-glace/demi glace, beurre blanc, romesco, salsa verde, gremolata, harissa, zhug/zhoug, toum, mornay, bordelaise, puttanesca, amatriciana, nam jim, nuoc cham, chermoula, mojo, piri piri/peri peri, sambal, katsu sauce, tonkatsu sauce, xo sauce, chipotle
+5 sauce gribiche, ravigote, sauce robert, sauce soubise, choron, nantua, sauce diane, bagna cauda, salsa macha, pipián/pipian, adobo, ajvar, mojo picon, salmorejo, tkemali, satsivi, garum, colatura, shito, muhammara
+
+@cereal | Name a breakfast cereal | food | since 2026-12-04
+1 cheerios, frosted flakes, corn flakes, froot loops/fruit loops, lucky charms, cinnamon toast crunch, cap'n crunch/captain crunch
+2 rice krispies, cocoa puffs, honey nut cheerios, raisin bran, special k, granola, oatmeal, trix, apple jacks, fruity pebbles, cocoa pebbles, frosted mini wheats/mini wheats, honey bunches of oats, golden grahams, reese's puffs
+3 kix, life, chex, corn pops, cocoa krispies, grape-nuts/grape nuts, shredded wheat, wheaties, honey smacks, count chocula, franken berry, boo berry, cracklin' oat bran, muesli, bran flakes, crunch berries, cookie crisp, cinnamon chex, all-bran, weetabix
+4 total, product 19, kashi, smart start, quaker oatmeal squares, oatmeal crisp, golden crisp/sugar crisp, alpha-bits, corn chex, wheat chex, french toast crunch, crispix, krave, rice chex, honeycomb, cheerios multigrain, grape nut flakes, cream of wheat, malt-o-meal
+5 quisp, mr. t cereal, c-3po's, freakies, sir grapefellow, fruit brute, yummy mummy, waffle crisp, oreo o's, ice cream cones cereal, nerds cereal, cocoa hoots, kaboom, smurf-berry crunch, urkel-os, wackies, pop-tarts crunch, cinnamon crunch, nesquik cereal, coco pops

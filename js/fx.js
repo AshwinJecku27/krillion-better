@@ -6,6 +6,17 @@ export function setReducedMotion(v) {
 }
 
 // ------------------------------------------------------------ starfield ---
+let warpT = 0; // seconds of hyperspace left
+let warpBoost = 0;
+/** Brief hyperspace jump: stars streak out from the centre. */
+export function warp(strength = 1) {
+  if (reduced) return;
+  warpT = 0.75;
+  warpBoost = strength;
+}
+let mx = 0, my = 0, px = 0, py = 0; // pointer parallax
+addEventListener('pointermove', (e) => { mx = e.clientX / innerWidth - 0.5; my = e.clientY / innerHeight - 0.5; }, { passive: true });
+
 export function startSky() {
   const c = document.getElementById('sky');
   const ctx = c.getContext('2d');
@@ -30,17 +41,37 @@ export function startSky() {
     const dt = Math.min(64, now - last) / 1000;
     last = now;
     ctx.clearRect(0, 0, w, h);
+    px += (mx - px) * Math.min(1, dt * 2.5);
+    py += (my - py) * Math.min(1, dt * 2.5);
+    const cx = w / 2, cy = h / 2;
+    const warping = warpT > 0 && !reduced;
+    const k = warping ? Math.sin((warpT / 0.75) * Math.PI) * warpBoost : 0; // ease in/out
+    if (warpT > 0) warpT -= dt;
     for (const s of stars) {
       if (!reduced) { s.tw += dt * s.sp; s.y += dt * 4 * s.z * dpr; if (s.y > h) s.y = 0; }
       const a = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(s.tw));
+      const ox = reduced ? 0 : -px * 40 * s.z * dpr, oy = reduced ? 0 : -py * 30 * s.z * dpr;
+      let x = s.x + ox, y = s.y + oy;
+      x = ((x % w) + w) % w; y = ((y % h) + h) % h;
+      ctx.fillStyle = ctx.strokeStyle = `hsl(${s.hue} 80% 90%)`;
+      if (warping) {
+        // Push stars outward and draw them as streaks.
+        const dx = x - cx, dy = y - cy;
+        const push = 1 + k * 0.9 * s.z;
+        s.x += dx * (push - 1) * dt * 4; s.y += dy * (push - 1) * dt * 4;
+        if (s.x < 0 || s.x > w || s.y < 0 || s.y > h) { s.x = cx + (Math.random() - 0.5) * w * 0.3; s.y = cy + (Math.random() - 0.5) * h * 0.3; }
+        ctx.globalAlpha = Math.min(1, a * (0.5 + s.z) * (0.6 + k));
+        ctx.lineWidth = s.r * 1.2;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dx * 0.12 * k * s.z, y - dy * 0.12 * k * s.z); ctx.stroke();
+        continue;
+      }
       ctx.globalAlpha = a * (0.4 + s.z);
-      ctx.fillStyle = `hsl(${s.hue} 80% 90%)`;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.arc(x, y, s.r, 0, Math.PI * 2);
       ctx.fill();
     }
     if (!reduced) {
-      if (!shooting && Math.random() < dt * 0.08) {
+      if (!shooting && Math.random() < dt * 0.14) {
         shooting = { x: Math.random() * w * 0.8, y: Math.random() * h * 0.4, vx: (500 + Math.random() * 400) * dpr, vy: (180 + Math.random() * 120) * dpr, life: 1 };
       }
       if (shooting) {

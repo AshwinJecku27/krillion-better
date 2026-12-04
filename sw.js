@@ -1,11 +1,8 @@
 // Offline support: network-first for everything, falling back to the cache.
 // Bump VERSION to force clients to drop old caches.
-const VERSION = 'longshot-v1';
-const CORE = [
-  './', 'index.html', 'css/style.css', 'assets/logo.svg', 'manifest.webmanifest',
-  'js/app.js', 'js/engine.js', 'js/normalize.js', 'js/daily.js', 'js/ui.js', 'js/fx.js', 'js/audio.js',
-  'js/store.js', 'js/round.js', 'js/play.js', 'js/party.js', 'js/net.js', 'data/bank.json', 'data/words.json',
-];
+const VERSION = 'longshot-v3';
+// Only files that exist in both the dev layout and the bundled production build.
+const CORE = ['./', 'index.html', 'css/style.css', 'js/app.js', 'assets/logo.svg', 'manifest.webmanifest', 'data/bank.json', 'data/words.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));

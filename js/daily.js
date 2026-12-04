@@ -22,8 +22,11 @@ function rawPicks(bank, key, exclude = new Set()) {
     .sort((a, b) => a[0] - b[0])
     .map(([, id]) => id);
 
-  const cats = ranked(bank.categoryIds);
-  const words = ranked(bank.wordPromptIds);
+  // Prompts added in later updates only join the schedule from their "since"
+  // date, so earlier puzzles stay identical for everyone.
+  const live = (id) => !(bank.prompt(id).data.since > key);
+  const cats = ranked(bank.categoryIds.filter(live));
+  const words = ranked(bank.wordPromptIds.filter(live));
   const picks = [];
   const perGroup = new Map();
   for (const id of cats) {

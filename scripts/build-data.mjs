@@ -29,11 +29,15 @@ function parseBank() {
       const line = raw.trim();
       if (!line || line.startsWith('#')) return;
       if (line.startsWith('@')) {
-        const [id, prompt, group] = line.slice(1).split('|').map((s) => s.trim());
+        const [id, prompt, group, extra = ''] = line.slice(1).split('|').map((s) => s.trim());
         if (ids.has(id)) throw new Error(`${file}:${i + 1} duplicate category id "${id}"`);
         ids.add(id);
         cur = { id, prompt, group: group || 'misc', tiers: [[], [], [], [], []], seen: new Map() };
         if (PEOPLE.has(id)) cur.people = true;
+        // "since YYYY-MM-DD": new categories only enter the Daily Sky from that
+        // date on, so past (and today's) puzzles never change under players.
+        const since = extra.match(/since\s+(\d{4}-\d{2}-\d{2})/);
+        if (since) cur.since = since[1];
         categories.push(cur);
         return;
       }
@@ -123,7 +127,9 @@ const words = loadWords();
 const WORDY = new Set(['fruit', 'vegetable', 'cheese', 'pasta', 'dessert', 'breakfast', 'spice', 'nut', 'soup', 'bread', 'condiment', 'beverage',
   'animal', 'mammal', 'bird', 'fish', 'insect', 'seacreature', 'farmanimal', 'dinosaur', 'reptile', 'tree', 'flower', 'element', 'bone', 'organ',
   'bodypart', 'color', 'shape', 'gemstone', 'metal', 'weather', 'disease', 'unit', 'instrument', 'musicgenre', 'mythcreature', 'sport', 'dance',
-  'clothing', 'vehicle', 'toy', 'hobby', 'kitchen', 'tool', 'furniture', 'room', 'emotion', 'currency', 'occupation']);
+  'clothing', 'vehicle', 'toy', 'hobby', 'kitchen', 'tool', 'furniture', 'room', 'emotion', 'currency', 'occupation',
+  'herb', 'seafood', 'cookie', 'cake', 'pastry', 'legume', 'mushroom', 'tea', 'sauce', 'primate', 'rodent', 'amphibian', 'rock', 'cloud',
+  'muscle', 'phobia', 'mathterm', 'fabric', 'shoe', 'hairstyle', 'jewelry', 'officesupply', 'bathroom', 'camping', 'sportequipment']);
 let added = 0;
 for (const c of categories.filter((x) => WORDY.has(x.id))) for (const tier of c.tiers) for (const item of tier) {
   for (const form of item.split('|')) {

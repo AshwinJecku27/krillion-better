@@ -1,0 +1,71 @@
+# Answer bank: ANIMALS & NATURE (expansion pack)
+
+@snake | Name a snake | animals | since 2026-12-04
+1 rattlesnake, python, cobra, boa constrictor/boa, anaconda, garter snake
+2 king cobra, black mamba, viper, copperhead, cottonmouth/water moccasin, corn snake, king snake/kingsnake, ball python, rat snake, coral snake, green mamba
+3 sidewinder, taipan, adder, asp, milk snake, hognose snake/hognose, bushmaster, fer-de-lance, gaboon viper, burmese python, reticulated python, sea snake, tree boa, gopher snake, bull snake, racer, whip snake, water snake, pit viper, eastern brown snake/brown snake
+4 boomslang, krait, death adder, tiger snake, puff adder, saw-scaled viper, russell's viper, horned viper, rhinoceros viper, eyelash viper, mangrove snake, vine snake, paradise tree snake/flying snake, blind snake, sunbeam snake, wolf snake, kukri snake, cat-eyed snake, indigo snake, mud snake, rainbow boa, emerald tree boa, carpet python, green tree python, blood python
+5 inland taipan/fierce snake, barba amarilla, jararaca, lancehead, golden lancehead, terciopelo, habu, mamushi, tic polonga, banded krait, malayan pit viper, bothrops, dumeril's boa, sand boa, rubber boa, rosy boa, wart snake/file snake, elephant trunk snake, tentacled snake, keelback, twig snake, ringneck snake, worm snake, kirtland's snake, thread snake
+
+@horsebreed | Name a horse breed | animals | since 2026-12-04
+1 arabian, thoroughbred, clydesdale, mustang, quarter horse, shetland pony/shetland, pony
+2 appaloosa, paint horse/paint, pinto, morgan, palomino, friesian, percheron, shire, tennessee walker/tennessee walking horse, andalusian, lipizzaner/lipizzan, belgian, miniature horse
+3 akhal-teke/akhal teke, haflinger, hanoverian, warmblood, standardbred, mustang, welsh pony, connemara, icelandic horse/icelandic, fjord/norwegian fjord, lusitano, paso fino, mongolian horse, przewalski's horse/przewalski, missouri fox trotter, trakehner, holsteiner, gypsy vanner/gypsy horse/vanner
+4 oldenburg, dutch warmblood, selle français/selle francais, marwari, kathiawari, falabella, peruvian paso, criollo, camargue, brumby, exmoor pony, dartmoor pony, new forest pony, highland pony, fell pony, dales pony, cleveland bay, suffolk punch, ardennes, boulonnais, noriker, knabstrupper, frederiksborg, kladruber
+5 caspian horse, karabakh, yakutian, bashkir curly, sorraia, marsh tacky, banker horse, chincoteague pony, colonial spanish horse, nokota, kiger mustang, galiceno, florida cracker horse, american cream draft, gotland pony, faroe pony, hackney, akhal, jutland, pottok, mérens/merens, auxois, comtois, trait du nord, sumba pony
+
+@primate | Name a primate | animals | since 2026-12-04
+1 monkey, gorilla, chimpanzee/chimp, orangutan, human, baboon, lemur
+2 gibbon, bonobo, macaque, capuchin, spider monkey, howler monkey, marmoset, tamarin, mandrill, squirrel monkey
+3 proboscis monkey, snow monkey/japanese macaque, rhesus monkey/rhesus macaque, colobus, golden lion tamarin, siamang, langur, aye-aye/aye aye, tarsier, loris, slow loris, bushbaby/galago, gelada, uakari, vervet monkey, ring-tailed lemur, sifaka, owl monkey/night monkey, woolly monkey
+4 drill, saki, titi monkey, douc, snub-nosed monkey, golden snub-nosed monkey, hamadryas baboon, barbary macaque, gray langur/hanuman langur, potto, indri, mouse lemur, bamboo lemur, cotton-top tamarin, emperor tamarin, pygmy marmoset, muriqui, talapoin, guenon, mangabey, patas monkey, gelada baboon
+5 kipunji, angwantibo, sportive lemur, fork-marked lemur, avahi/woolly lemur, red-shanked douc, tonkin snub-nosed monkey, lion-tailed macaque, toque macaque, crested black macaque, allen's swamp monkey, de brazza's monkey, l'hoest's monkey, roloway monkey, zanzibar red colobus, bald uakari, bearded saki, yellow-tailed woolly monkey, hoolock gibbon, kloss's gibbon
+
+@rodent | Name a rodent | animals | since 2026-12-04
+1 mouse, rat, squirrel, hamster, guinea pig, beaver, chipmunk
+2 gerbil, porcupine, chinchilla, groundhog/woodchuck, prairie dog, gopher, capybara, vole, mole rat, lemming, muskrat, dormouse
+3 flying squirrel, marmot, naked mole rat, jerboa, kangaroo rat, degu, agouti, paca, nutria/coypu, pack rat/woodrat, red squirrel, gray squirrel/grey squirrel, field mouse, deer mouse, cotton rat, harvest mouse, spiny mouse, pocket gopher
+4 mara/patagonian mara, viscacha, hutia, springhare, gundi, tuco-tuco, cane rat, bamboo rat, giant pouched rat, blind mole rat, mountain beaver, pacarana, acouchi, jird, hopping mouse, birch mouse, zokor, sewellel, ground squirrel, souslik, kangaroo mouse
+5 vizcacha rat, chinchilla rat, coruro, cuis, degus, rock cavy, bramble cay melomys, stick-nest rat, rakali, crested rat, cloud rat, solomon islands giant rat, bushy-tailed jird, fat sand rat, gliding squirrel, scaly-tailed squirrel, african dormouse, garden dormouse, hazel dormouse
+
+@amphibian | Name an amphibian | animals | since 2026-12-04
+1 frog, toad, salamander, newt, bullfrog, tree frog
+2 axolotl, poison dart frog, tadpole, cane toad, red-eyed tree frog, leopard frog, spring peeper, mudpuppy, hellbender
+3 caecilian, fire salamander, tiger salamander, spotted salamander, horned frog/pacman frog, glass frog, goliath frog, olm, siren, waterdog, natterjack toad, african clawed frog, american toad, wood frog, green frog, pickerel frog, gray tree frog, eft/red eft
+4 surinam toad, marine toad, golden frog/panamanian golden frog, tomato frog, budgett's frog, hairy frog, flying frog, mantella, chinese giant salamander, japanese giant salamander, amphiuma, crested newt, smooth newt, palmate newt, alpine newt, marbled newt, rough-skinned newt, ensatina, slimy salamander, red salamander
+5 purple frog, darwin's frog, gastric-brooding frog, lake titicaca frog, paedophryne, desert rain frog, wallace's flying frog, emperor newt, mandarin salamander, texas blind salamander, lungless salamander, mole salamander, dusky salamander, mexican burrowing toad, horned marsupial frog, coqui, mountain chicken frog, corroboree frog, turtle frog, sharp-ribbed newt
+
+@shark | Name a shark | animals | since 2026-12-04
+1 great white, hammerhead, tiger shark, whale shark, bull shark
+2 mako, nurse shark, blue shark, megalodon, basking shark, lemon shark, reef shark, thresher
+3 blacktip, whitetip, goblin shark, greenland shark, sand tiger, leopard shark, dogfish, angel shark, sawshark, wobbegong, oceanic whitetip, bonnethead, silky shark, frilled shark, cookiecutter shark, megamouth shark
+4 porbeagle, salmon shark, sixgill, sevengill, bramble shark, zebra shark, epaulette shark, horn shark, port jackson shark, cat shark, swell shark, sleeper shark, lantern shark, dusky shark, sandbar shark, spinner shark, copper shark, galapagos shark, tasselled wobbegong, tawny nurse shark
+5 pocket shark, viper dogfish, kitefin shark, crocodile shark, ghost shark/chimaera, sharpnose sevengill, pyjama shark, zebra bullhead, speartooth shark, ganges shark, pondicherry shark, broadfin shark, smalltooth sand tiger, prickly shark, velvet belly, ninja lanternshark, carpet shark, blind shark, collared carpet shark, bluegray carpet shark
+
+@birdofprey | Name a bird of prey | animals | since 2026-12-04
+1 eagle, hawk, falcon, owl, bald eagle, vulture
+2 osprey, condor, kite, kestrel, peregrine falcon, golden eagle, red-tailed hawk, harrier, buzzard, barn owl, great horned owl, snowy owl
+3 harpy eagle, merlin, goshawk, sparrowhawk, secretary bird, caracara, gyrfalcon, hobby, turkey vulture, black vulture, andean condor, california condor, sea eagle, fish eagle, cooper's hawk, burrowing owl, eagle owl, screech owl, barred owl
+4 lammergeier/bearded vulture, philippine eagle, steller's sea eagle, martial eagle, crowned eagle, bateleur, lanner falcon, saker falcon, prairie falcon, aplomado falcon, white-tailed eagle, harris's hawk, rough-legged hawk, ferruginous hawk, swainson's hawk, short-eared owl, long-eared owl, tawny owl, great grey owl, elf owl, pygmy owl
+5 laggar falcon, eleonora's falcon, sooty falcon, taita falcon, forest falcon, laughing falcon, snail kite, swallow-tailed kite, letter-winged kite, palm-nut vulture, lappet-faced vulture, hooded vulture, egyptian vulture, king vulture, crane hawk, tiny hawk, black-and-white hawk-eagle, ornate hawk-eagle, blakiston's fish owl, spectacled owl
+
+@houseplant | Name a houseplant | animals | since 2026-12-04
+1 cactus, aloe/aloe vera, snake plant, spider plant, fern, succulent, orchid
+2 pothos, peace lily, monstera, fiddle leaf fig, rubber plant, jade plant, philodendron, ivy, bamboo/lucky bamboo, zz plant, african violet, bonsai, boston fern
+3 calathea, dracaena, croton, prayer plant, string of pearls, air plant/tillandsia, money tree, bird of paradise, cast iron plant, chinese evergreen/aglaonema, anthurium, ponytail palm, parlor palm, areca palm, kentia palm, begonia, christmas cactus, venus flytrap, haworthia, echeveria, peperomia
+4 hoya, alocasia, string of hearts, fittonia/nerve plant, maranta, pilea/chinese money plant, polka dot plant, schefflera/umbrella plant, yucca, dieffenbachia/dumb cane, tradescantia/wandering jew, bromeliad, staghorn fern, maidenhair fern, sensitive plant/mimosa, kalanchoe, sansevieria, oxalis, coleus, pitcher plant, sundew, rhipsalis
+5 monstera adansonii/swiss cheese vine, philodendron pink princess, anthurium clarinervium, alocasia polly, syngonium, rhaphidophora tetrasperma, scindapsus, aspidistra, ficus lyrata, ficus elastica, platycerium, nepenthes, lithops/living stones, string of dolphins, burro's tail, peperomia prostrata, hoya kerrii, ctenanthe, stromanthe, episcia
+
+@butterfly | Name a butterfly or moth | animals | since 2026-12-04
+1 monarch, swallowtail, moth, painted lady, cabbage white
+2 luna moth, atlas moth, red admiral, blue morpho/morpho, viceroy, peacock butterfly, gypsy moth/spongy moth, silkworm moth/silk moth, tiger swallowtail
+3 skipper, sulphur, fritillary, hairstreak, checkerspot, buckeye, mourning cloak, question mark, comma, cecropia moth, polyphemus moth, hawk moth/sphinx moth, hummingbird moth, death's-head hawkmoth, tiger moth, clothes moth, codling moth, io moth
+4 glasswing, owl butterfly, birdwing, queen alexandra's birdwing, zebra longwing, julia, malachite, ulysses butterfly, apollo, purple emperor, camberwell beauty, small tortoiseshell, brimstone, orange tip, speckled wood, ringlet, rosy maple moth, garden tiger, cinnabar moth, emperor moth, puss moth, white witch
+5 comet moth, madagascan sunset moth, hercules moth, regal moth, bogong moth, peppered moth, burnet moth, oleander hawk-moth, lobster moth, vapourer, mother shipton, old lady moth, merveille du jour, scarce swallowtail, large blue, karner blue, palos verdes blue, xerces blue, homerus swallowtail, kaiser-i-hind
+
+@famousanimal | Name a famous animal (real or fictional) | animals | since 2026-12-04
+1 lassie, garfield, snoopy, scooby-doo/scooby doo/scooby, mickey mouse, simba, nemo
+2 bambi, dumbo, babe, hachiko, laika, dolly the sheep/dolly, clifford, odie, tom, jerry, bugs bunny, winnie the pooh/pooh, paddington, beethoven, toto, grumpy cat, harambe
+3 marley, old yeller, rin tin tin, balto, free willy/keiko, flipper, mister ed/mr ed, secretariat, seabiscuit, koko, nim chimpsky, ham the chimp, smokey bear, punxsutawney phil, sonic, pikachu, hedwig, buckbeak, scabbers, crookshanks, fluffy
+4 togo, barry, sergeant stubby, cher ami, trigger, silver, black beauty, white fang, buck, hooch, benji, eddie, wishbone, spuds mackenzie, morris the cat, tama, socks, bo, fala, nipper, pal, uggie, boo, maru, lil bub, doge/kabosu
+5 owney, greyfriars bobby, red dog, bamse, unsinkable sam, simon the cat, larry the cat, gunner, smoky, judy, wojtek, mike the headless chicken, tilikum, knut, pierre the penguin, paul the octopus, lonesome george, inky the octopus, lin wang, binti jua

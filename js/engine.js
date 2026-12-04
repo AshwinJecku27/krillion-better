@@ -1,6 +1,6 @@
 // Core game logic: answer matching (with autocorrect), rarity scoring and
 // prompt bookkeeping. No DOM access here so it can be unit-tested in Node.
-import { clean, keyOf, singular, editDistance, typoBudget } from './normalize.js';
+import { clean, keyOf, singular, editDistance, weightedDistance, soundKey, typoBudget } from './normalize.js';
 
 export const TIERS = [
   { id: 1, name: 'Spark', points: 10, emoji: '⚪', color: '#9fb4ff', blurb: 'What most people say' },
@@ -53,9 +53,45 @@ export function shuffle(arr, rand = Math.random) {
   return a;
 }
 
-// Rank fuzzy candidates: fewest edits, then same first letter, then similar
-// length, then the more common answer (a typo most likely meant that one).
-const fuzzyScore = (d, a, b, tier) => d * 100 + (a[0] === b[0] ? 0 : 40) + Math.abs(a.length - b.length) * 5 + tier;
+// Rank fuzzy candidates: smallest weighted typo distance, then same first
+// letter, then similar length, then the more common answer (a typo most
+// likely meant that one).
+const fuzzyScore = (d, a, b, tier) => d * 100 + (a[0] === b[0] ? 0 : 30) + Math.abs(a.length - b.length) * 4 + tier * 2;
+export const MAX_SUGGESTIONS = 3;
+
+/**
+ * Find the closest candidates to `s` in `pool` ([key, value, soundKey]).
+ * Returns [{ value, score }] best first, deduplicated by `idOf(value)`.
+ */
+function nearest(s, pool, tierOf, idOf = (v) => v) {
+  const tb = (n) => (n === 3 ? 0.6 : typoBudget(n)); // 3 letters: one swap or fat-finger
+  const budget = tb(s.length);
+  const sk = s.length >= 4 ? soundKey(s) : '';
+  const found = new Map();
+  for (const [cand, value, csk] of pool) {
+    const lim = Math.min(budget, tb(cand.length));
+    const soundsSame = sk && sk.length >= 3 && csk === sk;
+    const cap = soundsSame ? Math.max(lim + 1.5, s.length * 0.45) : lim;
+    if (cap <= 0 || Math.abs(cand.length - s.length) > cap + 1) continue;
+    const d = weightedDistance(s, cand, cap);
+    if (d > cap) continue;
+    const score = fuzzyScore(soundsSame ? Math.min(d, lim || d) * 0.85 : d, s, cand, tierOf(value));
+    const id = idOf(value);
+    const prev = found.get(id);
+    if (!prev || score < prev.score) found.set(id, { value, score });
+  }
+  // Long inputs that merely *contain* an answer ("golden retriever dog").
+  if (s.length >= 7 && found.size === 0) {
+    for (const [cand, value] of pool) {
+      if (cand.length >= 5 && s.length - cand.length <= 6 && (s.startsWith(cand) || s.endsWith(cand))) {
+        const id = idOf(value);
+        const score = 400 + (s.length - cand.length) * 10 + tierOf(value);
+        if (!found.has(id) || score < found.get(id).score) found.set(id, { value, score });
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => a.score - b.score).slice(0, MAX_SUGGESTIONS);
+}
 
 const titleCase = (s) => s.replace(/(^|[\s\-(])([a-z])/g, (m, a, b) => a + b.toUpperCase());
 
@@ -79,7 +115,7 @@ class CategoryIndex {
           if (!this.exact.has(k)) this.exact.set(k, entry);
           const s = singular(k);
           if (!this.sing.has(s)) this.sing.set(s, entry);
-          this.fuzzyPool.push([s, entry]);
+          this.fuzzyPool.push([s, entry, soundKey(s)]);
           if (cat.people) {
             const words = clean(f).split(' ');
             if (words.length > 1) {
@@ -105,21 +141,10 @@ class CategoryIndex {
       const sur = this.surname.get(s);
       if (sur && sur !== 'AMBIGUOUS') return { ok: true, entry: sur, corrected: false, via: 'surname' };
     }
-    // Autocorrect: closest bank entry within the typo budget. Ties go to the
-    // more common answer (lower tier), which is what a typo most likely meant.
-    const budget = typoBudget(s.length);
-    if (budget > 0) {
-      let best = null, bestScore = Infinity;
-      for (const [cand, entry] of this.fuzzyPool) {
-        const lim = Math.min(budget, typoBudget(cand.length));
-        if (lim === 0 || Math.abs(cand.length - s.length) > lim) continue;
-        const d = editDistance(s, cand, lim);
-        if (d > lim) continue;
-        const score = fuzzyScore(d, s, cand, entry.tier);
-        if (score < bestScore) { best = entry; bestScore = score; }
-      }
-      if (best) return { ok: true, entry: best, corrected: true };
-    }
+    // Autocorrect: the closest bank entries. The player confirms the
+    // suggestion before it counts (see round.js), so we can be generous.
+    const near = nearest(s, this.fuzzyPool, (e) => e.tier, (e) => e.key);
+    if (near.length) return { ok: true, entry: near[0].value, corrected: true, alternatives: near.map((n) => n.value) };
     return { ok: false, reason: 'unknown' };
   }
 
@@ -180,6 +205,10 @@ class WordPromptIndex {
     }
     return this._pool;
   }
+  get soundPool() {
+    if (!this._soundPool) this._soundPool = this.pool.map((v) => [v[0], v, soundKey(v[0])]);
+    return this._soundPool;
+  }
   get size() { return this.pool.length; }
   tierCounts() {
     const c = [0, 0, 0, 0, 0];
@@ -192,18 +221,11 @@ class WordPromptIndex {
     if (!/^[a-z]+$/.test(w)) return { ok: false, reason: 'unknown' };
     const fits = this.pred(w);
     if (fits && this.dict.has(w)) return { ok: true, entry: this.entryFor(w, this.dict.get(w)), corrected: false };
-    // Autocorrect only toward words that satisfy the rule.
-    const budget = Math.min(1, typoBudget(w.length)) + (w.length >= 9 ? 1 : 0);
-    if (budget > 0) {
-      let best = null, bestScore = Infinity;
-      for (const [cand, lv] of this.pool) {
-        if (Math.abs(cand.length - w.length) > budget) continue;
-        const d = editDistance(w, cand, budget);
-        if (d > budget) continue;
-        const score = fuzzyScore(d, w, cand, LEVEL_TIER[lv]);
-        if (score < bestScore) { best = [cand, lv]; bestScore = score; }
-      }
-      if (best) return { ok: true, entry: this.entryFor(best[0], best[1]), corrected: true };
+    // Autocorrect only toward real words that satisfy the rule.
+    const near = nearest(w, this.soundPool, (v) => LEVEL_TIER[v[1]], (v) => v[0]);
+    if (near.length) {
+      const alts = near.map((n) => this.entryFor(n.value[0], n.value[1]));
+      return { ok: true, entry: alts[0], corrected: true, alternatives: alts };
     }
     if (!fits) return { ok: false, reason: 'pattern', hint: patternHint(this.wp) };
     return { ok: false, reason: 'unknown' };

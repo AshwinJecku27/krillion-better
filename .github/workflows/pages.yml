@@ -28,10 +28,8 @@ jobs:
       - run: npm ci
       - run: npm run build:data
       - run: npm test
-      - name: Collect site files
-        run: |
-          mkdir _site
-          cp -r index.html manifest.webmanifest sw.js css js data assets vendor _site/
+      - name: Build production site
+        run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

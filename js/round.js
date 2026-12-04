@@ -2,7 +2,10 @@
 // the rarity reveal shown after an answer locks in.
 import { h, announce, countUp, GROUP_ICONS, GROUP_NAMES } from './ui.js';
 import { tierInfo } from './engine.js';
-import { sfx } from './audio.js';
+import { sfx, music } from './audio.js';
+import { store } from './store.js';
+
+const askBeforeCorrecting = () => store.settings?.confirmCorrect !== false;
 import { burst, confetti } from './fx.js';
 
 export function progressDots(total, results, current) {
@@ -16,7 +19,9 @@ export function progressDots(total, results, current) {
 
 /**
  * Input phase of a round.
- * opts: { prompt, deadline (ms epoch | null), check(text) -> Promise<result>, onLock(result, input), onTimeout(), onSkip?(), hud, footNote }
+ * opts: { prompt, deadline (ms epoch | null), check(text) -> Promise<result>,
+ *         confirm?(text, entry) -> Promise<result> (accept an autocorrect suggestion),
+ *         onLock(result, input), onTimeout(), onSkip?(), hud, footNote }
  */
 export function answerView(opts) {
   const { prompt } = opts;
@@ -35,22 +40,53 @@ export function answerView(opts) {
   const form = h('form.answer-row', { onsubmit: (e) => { e.preventDefault(); submit(); } }, input, go);
   input.addEventListener('input', () => { sfx.type(); help.classList.remove('err'); });
 
-  async function submit() {
-    if (done) return;
-    const text = input.value.trim();
-    if (!text) { input.focus(); return; }
+  // "Did you mean…?" — autocorrections only count once the player confirms.
+  const suggestBox = h('div.suggest', { hidden: true, role: 'group', 'aria-label': 'Autocorrect suggestions' });
+  let suggesting = null; // { text, res }
+  const clearSuggest = () => { suggesting = null; suggestBox.hidden = true; suggestBox.replaceChildren(); };
+  input.addEventListener('input', () => { if (suggesting) clearSuggest(); });
+
+  async function lock(res, text) {
+    sfx.lock();
+    music.setTension(0);
+    done = true;
+    cancelAnimationFrame(raf);
+    input.disabled = true;
+    opts.onLock(res, text);
+  }
+
+  async function accept(entry) {
+    if (done || !suggesting) return;
+    const { text, res } = suggesting;
+    clearSuggest();
     go.disabled = true;
-    let res;
-    try { res = await opts.check(text); } catch (err) { res = { ok: false, reason: 'error', hint: err.message }; }
+    let out;
+    try {
+      out = opts.confirm ? await opts.confirm(text, entry) : { ...res, ok: true, entry, corrected: true, points: tierInfo(entry.tier).points };
+    } catch (err) { out = { ok: false, reason: 'error', hint: err.message }; }
     go.disabled = false;
     if (done) return;
-    if (res.ok) {
-      done = true;
-      cancelAnimationFrame(raf);
-      input.disabled = true;
-      opts.onLock(res, text);
-      return;
-    }
+    if (out.ok) return lock(out, text);
+    showError(out, text);
+  }
+
+  function showSuggest(text, res) {
+    suggesting = { text, res };
+    const alts = (res.alternatives?.length ? res.alternatives : [res.entry]).slice(0, 3);
+    sfx.suggest();
+    suggestBox.replaceChildren(
+      h('div.suggest-q', '✎ Did you mean'),
+      h('div.suggest-opts', alts.map((e, i) => h('button.suggest-btn', {
+        type: 'button', class: i === 0 ? 'first' : '', onclick: () => accept(e),
+      }, e.display, i === 0 ? h('span.kbd', 'Enter') : null))),
+      h('button.link-btn.suggest-no', { type: 'button', onclick: () => { clearSuggest(); input.select(); input.focus(); } }, 'No — let me retype ', h('span.kbd', 'Esc')));
+    suggestBox.hidden = false;
+    help.classList.remove('err');
+    help.textContent = '';
+    announce(`Did you mean ${alts.map((e) => e.display).join(', or ')}? Press Enter to accept the first.`);
+  }
+
+  function showError(res, text) {
     sfx.error();
     form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake');
     help.classList.add('err');
@@ -61,12 +97,42 @@ export function answerView(opts) {
     input.select();
   }
 
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && suggesting) { e.preventDefault(); clearSuggest(); input.select(); }
+  });
+
+  async function submit() {
+    if (done) return;
+    const text = input.value.trim();
+    if (!text) { input.focus(); return; }
+    if (suggesting && suggesting.text === text) {
+      // Enter on an unchanged answer = accept the top suggestion.
+      const first = suggesting.res.alternatives?.[0] || suggesting.res.entry;
+      return accept(first);
+    }
+    clearSuggest();
+    go.disabled = true;
+    let res;
+    try { res = await opts.check(text); } catch (err) { res = { ok: false, reason: 'error', hint: err.message }; }
+    go.disabled = false;
+    if (done) return;
+    if (res.ok && res.corrected && askBeforeCorrecting()) return showSuggest(text, res);
+    if (res.ok && res.corrected && opts.confirm) {
+      // Auto-accept mode in a party still has to tell the host which one.
+      suggesting = { text, res };
+      return accept(res.entry);
+    }
+    if (res.ok) return lock(res, text);
+    showError(res, text);
+  }
+
   const tickTimer = () => {
     if (done) return;
     if (!opts.deadline) return;
     const total = opts.duration * 1000;
     const left = opts.deadline - Date.now();
     const frac = Math.max(0, Math.min(1, left / total));
+    if (opts.startAt && Date.now() < opts.startAt) { raf = requestAnimationFrame(tickTimer); bar.style.transform = 'scaleX(1)'; label.textContent = opts.duration; return; }
     bar.style.transform = `scaleX(${frac})`;
     bar.style.backgroundPosition = `${(1 - frac) * 100}% 0`;
     const secs = Math.ceil(left / 1000);
@@ -74,10 +140,17 @@ export function answerView(opts) {
     const warn = left < 5000;
     timer.classList.toggle('warn', warn);
     label.classList.toggle('warn', warn);
-    if (warn && secs !== lastTick && secs > 0) { lastTick = secs; sfx.tick(); }
+    if (secs !== lastTick) {
+      lastTick = secs;
+      music.setTension(left < 8000 ? 1 - left / 8000 + 0.4 : 0);
+      if (secs > 0 && secs <= 3) sfx.countdown(secs);
+      else if (warn && secs > 0) sfx.tick();
+    }
     if (left <= 0) {
       done = true;
       input.disabled = true;
+      music.setTension(0);
+      sfx.countdown(0);
       opts.onTimeout();
       return;
     }
@@ -94,12 +167,39 @@ export function answerView(opts) {
       h('h1.prompt-text', prompt.prompt),
       opts.deadline ? timer : null,
       form,
+      suggestBox,
       help,
       h('div.round-foot',
         opts.footNote || h('span.faint', { style: { fontSize: '.85rem' } }, h('span.kbd', 'Enter'), ' to submit'),
         opts.onSkip ? h('button.link-btn', { type: 'button', onclick: () => { if (!done) { done = true; cancelAnimationFrame(raf); opts.onSkip(); } } }, 'Skip') : null)));
 
-  requestAnimationFrame(() => { input.focus(); tickTimer(); });
+  music.play('round');
+  music.setTension(0);
+  // Optional "3, 2, 1, GO" launch before answering opens.
+  if (opts.startAt && opts.startAt > Date.now()) {
+    input.disabled = true;
+    go.disabled = true;
+    const num = h('div.launch-num');
+    const overlay = h('div.launch', h('div.launch-label', opts.launchLabel || 'Get ready'), num);
+    el.querySelector('.prompt-card').append(overlay);
+    let shown = null;
+    const tickLaunch = () => {
+      if (done) return;
+      const left = opts.startAt - Date.now();
+      if (left <= 0) {
+        overlay.classList.add('out');
+        setTimeout(() => overlay.remove(), 400);
+        input.disabled = false; go.disabled = false; input.focus();
+        sfx.countdown(0);
+        return;
+      }
+      const n = Math.ceil(left / 1000);
+      if (n !== shown) { shown = n; num.textContent = n; num.classList.remove('pop'); void num.offsetWidth; num.classList.add('pop'); sfx.countdown(n); }
+      setTimeout(tickLaunch, 50);
+    };
+    tickLaunch();
+  }
+  requestAnimationFrame(() => { if (!input.disabled) input.focus(); tickTimer(); });
   return {
     el,
     destroy() { done = true; cancelAnimationFrame(raf); },
@@ -108,7 +208,7 @@ export function answerView(opts) {
 }
 
 /** The big reveal after a lock-in (or a miss). */
-export function resultView({ result, input, reveal, hud, nextLabel = 'Next prompt', onNext, extra, celebrate = true }) {
+export function resultView({ result, input, reveal, hud, nextLabel = 'Next prompt', onNext, extra, celebrate = true, keepMusic = false }) {
   const t = result ? tierInfo(result.tier) : null;
   const orb = h('div.tier-orb', { class: t ? '' : 'miss', style: t ? { '--c': t.color } : null });
   const pts = h('span', '0');
@@ -130,6 +230,7 @@ export function resultView({ result, input, reveal, hud, nextLabel = 'Next promp
         h('div.faint', { style: { fontSize: '.82rem' } }, `${reveal.total.toLocaleString()} accepted answers for this prompt.`)) : null,
       next ? h('div', { style: { marginTop: '22px' } }, next) : null));
 
+  if (!keepMusic) music.play('reveal');
   if (t) {
     countUp(pts, t.points, 700);
     announce(`${t.name}! ${result.display}, plus ${t.points} points.`);
