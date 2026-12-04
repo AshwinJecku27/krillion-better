@@ -1,14 +1,11 @@
 // Accounts, cloud saves and leaderboards run on Firebase.
-// Paste your Firebase web app config here (Firebase console → Project settings →
-// Your apps → Web app → "SDK setup and configuration" → Config). These values
-// are public identifiers, not secrets: access is controlled by firestore.rules.
-// Leave it as null to run without accounts (guest-only).
-export const FIREBASE = null;
-/* Example:
+// These values are public identifiers, not secrets: access is controlled by
+// firestore.rules. Set FIREBASE to null to run without accounts (guest-only).
 export const FIREBASE = {
-  apiKey: 'AIza…',
-  authDomain: 'your-project.firebaseapp.com',
-  projectId: 'your-project',
-  appId: '1:1234:web:abcd',
+  apiKey: 'AIzaSyCZIV8D6lVHzVQ-33De0iP96WNHe6i48MM',
+  authDomain: 'long-shot-89c32.firebaseapp.com',
+  projectId: 'long-shot-89c32',
+  storageBucket: 'long-shot-89c32.firebasestorage.app',
+  messagingSenderId: '745736632563',
+  appId: '1:745736632563:web:6be831256f313c14471f86',
 };
-*/
