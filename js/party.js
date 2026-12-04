@@ -10,6 +10,7 @@ import { sfx, music } from './audio.js';
 import { burst, confetti } from './fx.js';
 import { track, myAvatar, openProfile, levelInfo, AVATARS, ACH_AVATARS } from './progress.js';
 import { account } from './cloud.js';
+import { POWER_INFO, helpDot, openGuide } from './guide.js';
 
 export const COLORS = ['#8b6cff', '#ff7ad9', '#ffd166', '#4be3b0', '#5cc8ff', '#ff8f5c', '#c3f25c', '#ff5c7a', '#b8a6ff', '#7af0ff'];
 const REACTIONS = ['🔥', '😂', '🤯', '👏', '😭', '🌟'];
@@ -439,6 +440,7 @@ class PartyHost {
       prompt: p && this.phase !== 'lobby' ? { id: p.id, prompt: p.prompt, group: p.group } : null,
       msLeft: this.phase === 'round' ? this.endsAt - Date.now() : this.phase === 'reveal' ? this.autoAt - Date.now() : 0,
       startsIn: this.phase === 'round' ? this.startAt - Date.now() : 0,
+      firstLock: this.phase === 'round' ? (() => { let f = null; for (const [pid, a] of Object.entries(this.answers)) if (this.players.has(pid) && (!f || a.at < this.answers[f].at)) f = pid; return f; })() : null,
       finalRound: this.settings.finalDouble && this.round === this.prompts.length - 1 && this.prompts.length > 1,
       awards: this.phase === 'final' ? this.awards : null,
       seconds: this.settings.seconds,
@@ -693,6 +695,8 @@ function runClient(app, conn, me, code) {
   let roundView = null;
   let chipsBox = null;
   let powerBox = null;
+  let modBox = null;
+  let shownPower = null; // power whose activation we already celebrated this round
   let lobbyStale = false;
   let nameTimer = null;
   let tracked = false; // this game already counted toward XP
@@ -919,7 +923,7 @@ function runClient(app, conn, me, code) {
     if (same) {
       // Only refresh the live parts so typed text and animations survive.
       if (chipsBox) chipsBox.replaceChildren(chipsBox.dataset.race ? raceBoard({ compact: true }) : playerChips());
-      if (powerBox) powerBox.replaceChildren(...powerButtons());
+      if (state.phase === 'round') updateRoundUI();
       if (state.phase === 'lobby') {
         // Don't yank the party-name box out from under the host while typing.
         if (document.activeElement?.dataset?.keep) lobbyStale = true;
@@ -933,6 +937,7 @@ function runClient(app, conn, me, code) {
     roundView = null;
     chipsBox = null;
     powerBox = null;
+    modBox = null;
     if (state.phase === 'lobby') renderLobby();
     else if (state.phase === 'round') renderRound();
     else if (state.phase === 'reveal') renderReveal();
@@ -986,7 +991,16 @@ function runClient(app, conn, me, code) {
           ? h('button.btn.primary.block.start-btn', { onclick: () => send({ t: 'start' }) }, n < 2 ? 'Launch (solo test) ✦' : `Launch with ${n} players ✦`)
           : h('div.card.center.muted', h('span.waiting-dots', 'Waiting for the host to launch')),
         conn.isHost ? h('p.host-note', '📡 You’re the host — your browser runs the game. Keep this tab open and your screen on.') : null),
-      h('p.center.faint', { style: { fontSize: '.82rem', marginTop: '16px', marginBottom: '60px' } }, 'Rules: rarer answers score more. If two players give the same answer, they both get half.')));
+      h('section.card.scoring-card',
+        h('div.row', { style: { justifyContent: 'space-between' } }, h('h3', '📜 How scoring works'), h('button.btn.small', { onclick: () => openGuide('party') }, 'Full guide')),
+        h('div.tier-strip', [1, 2, 3, 4, 5].map((n) => { const t = tierInfo(n); return h('div', { style: { '--c': t.color } }, h('b', `+${t.points}`), h('small', t.name)); })),
+        h('ul.score-rules',
+          h('li', h('span', '👯'), h('div', h('b', 'Same answer as someone?'), ' You both get half.')),
+          s.powerups ? h('li', h('span', '🚀'), h('div', h('b', 'Boost'), ' doubles one round · 1 per game')) : null,
+          s.powerups ? h('li', h('span', '🛡️'), h('div', h('b', 'Shield'), ' blocks the matching penalty for one round · 1 per game')) : null,
+          s.speedBonus ? h('li', h('span', '⚡'), h('div', h('b', `+${SPEED_BONUS}`), ' for the first valid lock-in each round')) : null,
+          s.finalDouble ? h('li', h('span', '🌟'), h('div', h('b', 'Final round'), ' is worth double')) : null)),
+      h('div', { style: { height: '60px' } })));
   }
 
   // Power-ups: once per game each, fired before you lock in.
@@ -994,15 +1008,58 @@ function runClient(app, conn, me, code) {
     const mine = meP();
     if (!state.settings.powerups || state.phase !== 'round' || !mine) return [];
     const used = mine.power;
-    return Object.entries(POWERS).map(([kind, info]) => {
+    const head = h('div.power-head',
+      h('b', '⚡ Power-ups'),
+      h('small', used ? 'Used this round — lock in your answer!' : mine.locked ? 'You’ve locked in' : 'Optional · one per round · use before you lock in'),
+      helpDot('party', 'How power-ups work'));
+    const btns = Object.entries(POWER_INFO).map(([kind, info]) => {
       const left = mine.powers?.[kind] || 0;
       const active = used === kind;
+      const state_ = active ? 'ACTIVE' : !left ? 'Used up' : used || mine.locked ? 'Next round' : `${left} left`;
       return h('button.power-btn', {
-        type: 'button', class: `${kind} ${active ? 'active' : ''}`, disabled: !!used || !left || mine.locked,
-        title: info.desc, 'aria-label': `${info.name}: ${info.desc}${left ? '' : ' (used)'}`,
+        type: 'button', class: `${kind} ${active ? 'active' : ''} ${!left && !active ? 'spent' : ''}`, disabled: !!used || !left || mine.locked,
+        title: info.long, 'aria-label': `${info.name}: ${info.long} ${state_}`,
         onclick: () => { sfx.power(); send({ t: 'power', kind }); },
-      }, h('span.pw-ico', info.icon), h('span.pw-txt', h('b', active ? `${info.name} on!` : info.name), h('small', active ? info.desc : left ? info.desc : 'Used')));
+      },
+        h('span.pw-ico', info.icon),
+        h('span.pw-txt', h('b', info.name), h('small', info.effect)),
+        h('span.pw-left', { class: active ? 'on' : !left ? 'none' : '' }, state_));
     });
+    return [head, h('div.power-row', btns)];
+  }
+
+  /** Round info: what's left, and which bonuses are live. */
+  function modChips() {
+    const left = state.total - state.round - 1;
+    const first = state.firstLock && state.players.find((p) => p.id === state.firstLock);
+    return [
+      h('span.mod', left ? `🏁 ${left} round${left === 1 ? '' : 's'} left after this` : '🏁 Last round!'),
+      state.finalRound ? h('span.mod.final', '🌟 Final round: all points ×2') : null,
+      state.settings.speedBonus ? (first
+        ? h('span.mod.taken', `⚡ +${SPEED_BONUS} speed bonus → ${first.id === myId ? 'you!' : first.name}`)
+        : h('span.mod.fast', `⚡ First to lock in gets +${SPEED_BONUS}`)) : null,
+      h('span.mod.meld', '👯 Same answer as someone = half points'),
+    ].filter(Boolean);
+  }
+
+  function updateRoundUI() {
+    if (powerBox) powerBox.replaceChildren(...powerButtons());
+    if (modBox) modBox.replaceChildren(...modChips());
+    const card = document.querySelector('#app .prompt-card');
+    const power = meP()?.power || null;
+    if (card) {
+      card.classList.toggle('pw-boost', power === 'boost');
+      card.classList.toggle('pw-shield', power === 'shield');
+      card.querySelector('.power-badge')?.remove();
+      if (power) card.prepend(h('div.power-badge', { class: power }, `${POWER_INFO[power].icon} ${POWER_INFO[power].name.toUpperCase()} ACTIVE · ${POWER_INFO[power].effect}`));
+    }
+    if (power && shownPower !== power) {
+      shownPower = power;
+      const flash = h('div.power-flash', { class: power }, h('div', h('span', POWER_INFO[power].icon), h('b', `${POWER_INFO[power].name}!`), h('small', POWER_INFO[power].long)));
+      document.body.append(flash);
+      setTimeout(() => flash.remove(), 1600);
+      burst(null, power === 'boost' ? ['#ff8f5c', '#ffd166', '#fff'] : ['#5cc8ff', '#4be3b0', '#fff'], 60);
+    }
   }
 
   /** Send a request to the host and wait for its verdict, re-sending through hiccups. */
@@ -1059,7 +1116,8 @@ function runClient(app, conn, me, code) {
       onLock: (res, input) => {
         myResult = { ...res.entry, corrected: res.corrected, via: res.via };
         const v = resultView({ result: myResult, input, hud: header(`Round ${state.round + 1}/${state.total}`), celebrate: true, keepMusic: true,
-          extra: h('div.muted', { style: { fontSize: '.9rem', marginTop: '14px' } }, h('span.waiting-dots', 'Locked in! Waiting for the others')) });
+          extra: h('div', meP()?.power ? h('div.power-badge.inline', { class: meP().power }, `${POWER_INFO[meP().power].icon} ${POWER_INFO[meP().power].name} active · ${POWER_INFO[meP().power].effect}`) : null,
+            h('div.muted', { style: { fontSize: '.9rem', marginTop: '14px' } }, h('span.waiting-dots', 'Locked in! Waiting for the others'))) });
         v.el.append(chipsBox);
         mount(v.el);
       },
@@ -1067,6 +1125,9 @@ function runClient(app, conn, me, code) {
         mount(h('div.screen', hud, h('section.card.center', h('h2', '⏰ Time!'), h('p.muted', 'Tallying the answers…')), chipsBox));
       },
     });
+    shownPower = meP()?.power || null;
+    modBox = h('div.mod-strip', modChips());
+    roundView.el.querySelector('.prompt-card').before(modBox);
     if (state.settings.powerups) {
       powerBox = h('div.powerbar', powerButtons());
       roundView.el.querySelector('.prompt-card').after(powerBox);
@@ -1074,6 +1135,21 @@ function runClient(app, conn, me, code) {
     if (state.finalRound) roundView.el.querySelector('.prompt-card').classList.add('final-round');
     roundView.el.append(chipsBox);
     mount(roundView.el);
+    updateRoundUI();
+  }
+
+  /** "Flare 60 → ½ matched 30 → 🚀 ×2 60 → +10 = 70" — every step, spelled out. */
+  function scoreMath(a, t) {
+    if (!t) return a.power ? h('div.calc', h('span.step.dim', `${POWER_INFO[a.power].icon} ${POWER_INFO[a.power].name} wasted — no answer`)) : null;
+    const steps = [h('span.step', { style: { color: t.color } }, `${t.name} ${a.base}`)];
+    let v = a.base;
+    if (a.shared && !a.shielded) { v = Math.round(v / 2); steps.push(h('span.step.meld', `👯 matched: ½ = ${v}`)); }
+    if (a.shared && a.shielded) steps.push(h('span.step.shield', '🛡️ match blocked'));
+    if (a.power === 'shield' && !a.shared) steps.push(h('span.step.dim', '🛡️ not needed'));
+    if (a.power === 'boost') { v *= 2; steps.push(h('span.step.boost', `🚀 ×2 = ${v}`)); }
+    if (a.final) { v *= 2; steps.push(h('span.step.final', `🌟 ×2 = ${v}`)); }
+    if (a.fast) { v += SPEED_BONUS; steps.push(h('span.step.fast', `⚡ +${SPEED_BONUS} first`)); }
+    return steps.length > 1 ? h('div.calc', steps.flatMap((x, i) => (i ? [h('i', '→'), x] : [x]))) : null;
   }
 
   function raceBox() {
@@ -1107,18 +1183,12 @@ function runClient(app, conn, me, code) {
           const p = byId.get(a.pid);
           if (!p) return null;
           const t = a.tier ? tierInfo(a.tier) : null;
-          const tags = [
-            a.shared ? h('span.tag.meld', a.shielded ? `🛡️ matched ${a.shared} — shielded!` : `⚡ same as ${a.shared} other${a.shared > 1 ? 's' : ''} — halved`) : null,
-            a.power === 'boost' ? h('span.tag.boost', '🚀 Boost ×2') : null,
-            a.power === 'shield' && !a.shared ? h('span.tag', '🛡️ Shield (unused)') : null,
-            a.final && a.points ? h('span.tag.final', '🌟 Final ×2') : null,
-            a.fast ? h('span.tag.fast', `⚡ First lock +${SPEED_BONUS}`) : null,
-          ].filter(Boolean);
+          const tags = scoreMath(a, t);
           return h('div.sb-row.stagger', { 'data-tier': a.tier || 0, style: t ? { borderColor: `color-mix(in srgb, ${t.color} 40%, transparent)` } : null },
             avatar(p),
             h('div', h('div', { style: { fontWeight: 650 } }, p.name),
               h('div.sb-ans', a.display ? h('b', a.display) : h('span.faint', 'no answer')),
-              tags.length ? h('div.tags', tags) : null),
+              tags),
             h('span'),
             h('div.sb-pts', { style: { color: t ? t.color : 'var(--faint)' } }, `+${a.points}`, h('small', t ? t.name : '—')));
         })),

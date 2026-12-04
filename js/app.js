@@ -10,6 +10,7 @@ import { transportKind } from './net.js';
 import { profileBadge, openProfile, missionsCard } from './progress.js';
 import { cloudEnabled, initCloud, account } from './cloud.js';
 import { initAccountUI, openAuth, leaderboardScreen } from './account.js';
+import { openGuide } from './guide.js';
 import { startSky, setReducedMotion, warp } from './fx.js';
 import { sfx, setSound, soundOn, setMusic, music } from './audio.js';
 
@@ -291,17 +292,7 @@ function libraryScreen() {
 
 // --------------------------------------------------------------- modals ---
 function openHelp(after) {
-  modal('How to play', h('div',
-    h('p', 'Each Daily Sky has ', h('b', '7 prompts'), ' like “Name a fruit” or “A word that starts with QU”. You get ', h('b', `${DAILY_SECONDS} seconds`), ' and one accepted answer per prompt.'),
-    h('p', 'Every answer has a rarity. ', h('b', 'The less obvious your answer, the more points it’s worth'), ' — banana is fine, but durian is better.'),
-    h('div.tier-table', TIERS.map((t) => h('div.tier-row',
-      h('span.dot', { style: { background: t.color, boxShadow: `0 0 10px ${t.color}` } }),
-      h('div', h('b', t.name), h('div.muted', { style: { fontSize: '.85rem' } }, t.blurb)),
-      h('b', { style: { color: t.color } }, `+${t.points}`)))),
-    h('p', '✎ Made a typo? We’ll ask “Did you mean…?” — press Enter to accept or keep typing. Not on our list? Keep trying until the timer runs out.'),
-    h('p', '🌍 Everyone gets the same sky each day (resets at midnight UTC). Share your constellation, keep your streak, and throw a ', h('b', 'Star Party'), ' to play live with friends.'),
-    h('button.btn.primary.block', { onclick: () => closeModal() }, after ? 'Let’s go ✦' : 'Got it')),
-  { onClose: after });
+  openGuide('basics', { after, seconds: DAILY_SECONDS });
 }
 
 function openStats() {

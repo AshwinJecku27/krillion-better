@@ -7,6 +7,7 @@ import { answerView } from './round.js';
 import { sfx, music } from './audio.js';
 import { burst, confetti } from './fx.js';
 import { track } from './progress.js';
+import { helpDot } from './guide.js';
 
 const SECONDS = 60;
 const LAUNCH = 3000;
@@ -26,7 +27,10 @@ export async function playBlitz(app) {
 
   const hud = () => h('div.hud.blitz-hud',
     h('div.row', { style: { gap: '8px' } }, h('span.chip.blitz-chip', '⚡ BLITZ'), h('span.chip', `${run.answers.length} found`)),
-    h('div.combo', { class: run.combo >= 2 ? 'hot' : '' }, h('small', 'combo'), `×${multFor(run.combo).toFixed(1)}`),
+    h('div.combo-ladder', { class: run.combo >= 2 ? 'hot' : '', title: 'Each answer in a row raises your multiplier. Skipping resets it.' },
+      h('div.cl-top', h('small', 'combo'), h('b', `×${multFor(run.combo).toFixed(1)}`)),
+      h('div.cl-pips', [1, 2, 3, 4, 5].map((n) => h('i', { class: run.combo >= n ? 'on' : run.combo + 1 === n ? 'next' : '' }))),
+      h('small.cl-next', run.combo >= 5 ? 'MAX combo!' : `next answer ×${multFor(run.combo + 1).toFixed(1)}`)),
     h('div.score-pill', h('span', run.score), h('small', 'pts')));
 
   const pop = (text, color) => {
@@ -47,7 +51,7 @@ export async function playBlitz(app) {
       startAt: first ? startAt : null,
       launchLabel: '60 seconds · go fast',
       hud: hud(),
-      footNote: h('span.faint', { style: { fontSize: '.85rem' } }, 'Skipping resets your combo'),
+      footNote: h('span.faint', { style: { fontSize: '.85rem' } }, run.combo ? `⚠️ Skipping resets your ×${multFor(run.combo).toFixed(1)} combo` : 'Answer in a row to build a combo (up to ×3)', ' ', helpDot('blitz', 'How Blitz works')),
       check: async (text) => app.bank.check(id, text),
       onLock: (r, input) => {
         run.combo++;
